@@ -1,5 +1,7 @@
 
 import express from "express";
+import rateLimit from "express-rate-limit";
+import { CreateShareLink, GetPublicSession } from "../controllers/opsController.js";
 import {
   Register, Login, VerifyOTP, ResendOTP,
   ForgotPassword, VerifyForgotOTP, ResetPassword, UserLgout,
@@ -64,6 +66,15 @@ import {
 import { AuthVerification } from "../middlewares/authverification.js";
 
 const router = express.Router();
+
+// The shared page polls every 10s, so 60/min per IP leaves room for a few viewers on one network.
+const publicSessionLimit = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { status: "fail", message: "Too many requests. Try again in a minute." },
+});
 
 // Auth Routes (Public)
 router.post("/Register", Register);
@@ -166,5 +177,9 @@ router.post("/ChargingSession/:id/extend",      AuthVerification, ExtendSession)
 router.get("/ChargingSession/:id/summary",      AuthVerification, GetChargingSummary);   // Screen 6: Charging Stopped summary
 router.post("/ChargingSession/:id/pay",         AuthVerification, PayChargingSession);   // Screen 7: Proceed to Pay (extension charges)
 router.post("/ChargingSession/:id/review",      AuthVerification, SubmitChargingReview); // Give Review after Proceed to Pay
+router.post("/ChargingSession/:id/share",       AuthVerification, CreateShareLink);      // Public live-status link for the driver to share
+
+// Public (no auth): shared live charging status. Tighter limit than the global one.
+router.get("/public/sessions/:token", publicSessionLimit, GetPublicSession);
 
 export default router;

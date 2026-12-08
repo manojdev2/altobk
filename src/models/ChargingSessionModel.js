@@ -56,6 +56,12 @@ const ChargingSessionSchema = new mongoose.Schema(
     stripePaymentIntentId:   { type: String, default: "" },
     extensionPaymentStatus:  { type: String, enum: ["pending", "paid", "failed", "cancelled", ""], default: "" },
 
+    // ── Public share link (GET /public/sessions/:token) ──
+    // Random, unguessable; never the session id. Valid while charging and for
+    // a day after it ends (see shareService.js).
+    shareToken:        { type: String, default: undefined },
+    shareCreatedAt:    { type: Date, default: null },
+
     // ── Extend Sessions log ──
     extensions: [
       {
@@ -70,6 +76,8 @@ const ChargingSessionSchema = new mongoose.Schema(
     versionKey: false,
   }
 );
+
+ChargingSessionSchema.index({ shareToken: 1 }, { unique: true, sparse: true });
 
 const ChargingSessionModel = mongoose.model("ChargingSession", ChargingSessionSchema);
 export default ChargingSessionModel;

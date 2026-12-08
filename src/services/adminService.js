@@ -9,6 +9,7 @@ import ChargingSessionModel from "../models/ChargingSessionModel.js";
 import ReviewModel from "../models/ReviewModel.js";
 import AppSettingsModel from "../models/AppSettingsModel.js";
 import { clearSettingsCache } from "./paymentService.js";
+import ChargerModel from "../models/ChargerModel.js";
 import {
   SSLCOMMERZ_STORE_ID,
   SSLCOMMERZ_STORE_PASSWORD,
@@ -380,6 +381,7 @@ export const AdminUpdateStationService = async (id, body) => {
 export const AdminDeleteStationService = async (id) => {
   try {
     await NearestStationModel.findByIdAndDelete(id);
+    await ChargerModel.deleteMany({ stationId: id }); // its chargers go with it
     return { status: "Success", message: "Station deleted." };
   } catch (e) {
     return { status: "fail", message: e.toString() };

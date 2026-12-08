@@ -29,6 +29,13 @@ import {
   AdminGetSettings,
   AdminUpdateSettings,
 } from "../controllers/adminController.js";
+import {
+  AdminGetStationChargers,
+  AdminCreateCharger,
+  AdminUpdateCharger,
+  AdminDeleteCharger,
+  AdminEnergyReport,
+} from "../controllers/opsController.js";
 
 const router = express.Router();
 
@@ -61,6 +68,12 @@ router.delete("/admin/stations/:id",  AdminAuth, AdminDeleteStation);
 router.post  ("/admin/stations/:id/slots", AdminAuth, AdminGenerateSlots);  // Auto-generate time slots
 router.post  ("/admin/stations/:id/qr",    AdminAuth, AdminRegenerateQR);   // Regenerate QR code
 
+// Chargers and connectors at a station (admin-entered; "charging" is derived from live sessions)
+router.get   ("/admin/stations/:id/chargers",            AdminAuth, AdminGetStationChargers);
+router.post  ("/admin/stations/:id/chargers",            AdminAuth, AdminCreateCharger);
+router.put   ("/admin/stations/:id/chargers/:chargerId", AdminAuth, AdminUpdateCharger);
+router.delete("/admin/stations/:id/chargers/:chargerId", AdminAuth, AdminDeleteCharger);
+
 // Users
 router.get   ("/admin/users",      AdminAuth, AdminGetUsers);
 router.delete("/admin/users/:id",  AdminAuth, AdminDeleteUser);
@@ -68,6 +81,9 @@ router.delete("/admin/users/:id",  AdminAuth, AdminDeleteUser);
 // Bookings & Reviews (read-only)
 router.get("/admin/bookings", AdminAuth, AdminGetBookings);
 router.get("/admin/reviews",  AdminAuth, AdminGetReviews);
+
+// Reports
+router.get("/admin/reports/energy", AdminAuth, AdminEnergyReport);   // ?from=YYYY-MM-DD&to=YYYY-MM-DD
 
 // App Settings (payment keys, currency, gateway toggles)
 router.get("/admin/settings", AdminAuth, AdminGetSettings);
