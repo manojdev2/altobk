@@ -33,6 +33,11 @@ const ChargingSessionSchema = new mongoose.Schema(
     batteryPercent:    { type: Number, default: 0 },   // 85 → shown as 85%
     kwhUsed:           { type: Number, default: 0 },   // 25.4  (shown as "25.4 kwh so far")
     timeRemainingMs:   { type: Number, default: 0 },   // milliseconds remaining (shown as 00:18:30)
+    // Values when charging started; live values are worked out from these
+    // and the elapsed time (utils/chargingSimulation.js). Null on sessions
+    // started before that existed.
+    simStartKwh:       { type: Number, default: null },
+    simStartBattery:   { type: Number, default: null },
 
     // ── Session Status ──
     status: {

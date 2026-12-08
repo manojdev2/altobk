@@ -14,6 +14,7 @@ import BookingModel from "../models/BookingModel.js";
 import PaymentCardModel from "../models/PaymentCardModel.js";
 import ChargingSessionModel from "../models/ChargingSessionModel.js";
 import { recordEmissionsForSession } from "./carbonService.js";
+import { liveChargingState, totalDurationMs } from "../utils/chargingSimulation.js";
 import AppSettingsModel from "../models/AppSettingsModel.js";
 // Email/OTP verification disabled — see RegisterService, VerifyOTPService,
 // ResendOTPService, ForgotPasswordService, VerifyForgotOTPService below.
@@ -462,10 +463,10 @@ export const GetProfileService = async (user_id) => {
 
     const [profile, sessionStats, favouriteCount] = await Promise.all([
       ProfileModel.findOne({ userId: user_id }),
-      // Count completed sessions & sum kwhUsed
+      // Count completed sessions & sum the billed energy
       ChargingSessionModel.aggregate([
         { $match: { userId: user._id, status: "Completed" } },
-        { $group: { _id: null, count: { $sum: 1 }, totalKwh: { $sum: "$kwhUsed" } } },
+        { $group: { _id: null, count: { $sum: 1 }, totalKwh: { $sum: "$energyDelivered" } } },
       ]),
       // Count favourite stations
       FavouriteStationModel.countDocuments({ userId: user_id }),
@@ -2210,20 +2211,15 @@ export const StartChargingService = async (user_id, sessionId) => {
       if (earlyCheck) return earlyCheck;
     }
 
-    // Parse chargingDuration → milliseconds for countdown (e.g. "60 Min" → 3600000)
-    const durationMatch = session.chargingDuration.match(/(\d+)/);
-    const durationMins  = durationMatch ? parseInt(durationMatch[1]) : 60;
-    const durationMs    = durationMins * 60 * 1000;
-
-    session.status        = "Charging";
-    session.startedAt     = new Date();
-    session.timeRemainingMs = durationMs;
-    await session.save();
-
     // Fetch station for costPerKwh
     const station = await NearestStationModel.findById(session.stationId);
-    const costPerKwh = station?.pricePerHourValue || 0.75;
-    session.costPerKwh = costPerKwh;
+
+    session.status          = "Charging";
+    session.startedAt       = new Date();
+    session.simStartKwh     = session.kwhUsed || 0;
+    session.simStartBattery = session.batteryPercent || 0;
+    session.timeRemainingMs = totalDurationMs(session);
+    session.costPerKwh      = station?.pricePerHourValue || 0.75;
     await session.save();
 
     return {
@@ -2255,21 +2251,16 @@ export const GetChargingStatusService = async (user_id, sessionId) => {
     const session = await ChargingSessionModel.findOne({ _id: sessionId, userId: user_id });
     if (!session) return { status: "fail", message: "Session not found." };
 
-    // Recalculate timeRemaining if Charging
+    // Work out live values from the start point (see chargingSimulation.js).
+    // Saved so other screens (admin chargers, fleet, share link) see them too;
+    // saving is safe to repeat because nothing is added to the stored values.
     let timeRemainingMs = session.timeRemainingMs;
     if (session.status === "Charging" && session.startedAt) {
-      const elapsed = Date.now() - new Date(session.startedAt).getTime();
-      timeRemainingMs = Math.max(0, session.timeRemainingMs - elapsed);
-
-      // Recalculate elapsed minutes → kwhUsed + batteryPercent estimate
-      const elapsedMins  = elapsed / 60000;
-      const kwhPerMin    = (session.costPerKwh || 0.75) / 60 * 40; // ~40kWh charger
-      const newKwh       = parseFloat((session.kwhUsed + elapsedMins * kwhPerMin).toFixed(1));
-      const newBattery   = Math.min(100, session.batteryPercent + Math.round(elapsedMins * 0.5));
-
-      session.kwhUsed        = newKwh;
-      session.batteryPercent = newBattery;
-      session.timeRemainingMs = timeRemainingMs;
+      const live = liveChargingState(session);
+      timeRemainingMs = live.timeRemainingMs;
+      session.kwhUsed         = live.kwhUsed;
+      session.batteryPercent  = live.batteryPercent;
+      session.timeRemainingMs = live.timeRemainingMs;
       await session.save();
     }
 
@@ -2310,8 +2301,10 @@ export const StopChargingService = async (user_id, sessionId) => {
     if (session.status !== "Charging") return { status: "fail", message: "Session is not currently charging." };
 
     const now          = new Date();
-    const elapsedMins  = (now - new Date(session.startedAt)) / 60000;
-    const kwhDelivered = parseFloat((session.kwhUsed + (elapsedMins * 0.67)).toFixed(1));
+    // Same calculation as the live screen, so the bill matches what the
+    // driver last saw (no matter how often the app polled).
+    const live         = liveChargingState(session, now);
+    const kwhDelivered = live.kwhUsed;
     const costPerKwh   = session.costPerKwh || 0.75;
 
     // Extend session total cost
@@ -2325,6 +2318,9 @@ export const StopChargingService = async (user_id, sessionId) => {
     session.status           = hasExtensions ? "Stopped" : "Completed";
     session.stoppedAt        = now;
     session.energyDelivered  = kwhDelivered;
+    session.kwhUsed          = kwhDelivered;
+    session.batteryPercent   = live.batteryPercent;
+    session.timeRemainingMs  = 0;
     session.extendSessionCharge = extendCharge;
     session.totalAmount      = totalAmount;
     await session.save();
@@ -2384,10 +2380,9 @@ export const ExtendSessionService = async (user_id, sessionId, body) => {
     const costMap = { 10: 40, 20: 70, 30: 100, 50: 120 };
     const estimatedCost = costMap[extendMins] || Math.round((extendMins / 10) * 40);
 
-    // Add time to remaining
-    const addedMs = extendMins * 60 * 1000;
-    session.timeRemainingMs += addedMs;
+    // Extensions count toward the total time; remaining is worked out from it.
     session.extensions.push({ extendMins, estimatedCost });
+    session.timeRemainingMs = liveChargingState(session).timeRemainingMs;
     await session.save();
 
     // Load currency settings

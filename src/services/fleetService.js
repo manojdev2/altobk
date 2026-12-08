@@ -4,6 +4,7 @@ import UserModel from "../models/UserModel.js";
 import ChargingSessionModel from "../models/ChargingSessionModel.js";
 import NearestStationModel from "../models/NearestStationModel.js";
 import BookingModel from "../models/BookingModel.js";
+import { liveChargingState } from "../utils/chargingSimulation.js";
 import VehicleModel from "../models/VehicleModel.js";
 import AppSettingsModel from "../models/AppSettingsModel.js";
 import { askGemini } from "../utils/geminiHelper.js";
@@ -694,7 +695,7 @@ export const GetFleetChargingStationsService = async (user_id) => {
 
     // Anyone actively plugged in right now gets their live battery % shown.
     const liveSessions = await ChargingSessionModel.find({ userId: { $in: memberIds }, status: "Charging" }).select(
-      "userId batteryPercent kwhUsed"
+      "userId batteryPercent kwhUsed startedAt chargingDuration extensions simStartKwh simStartBattery"
     );
     const liveByUser = Object.fromEntries(liveSessions.map((s) => [s.userId.toString(), s]));
 
@@ -726,7 +727,7 @@ export const GetFleetChargingStationsService = async (user_id) => {
         slotStart: b.slotStart,
         slotEnd: b.slotEnd,
         isLive: !!live,
-        batteryPercent: live?.batteryPercent ?? null,
+        batteryPercent: live ? liveChargingState(live).batteryPercent : null,
       });
     }
 

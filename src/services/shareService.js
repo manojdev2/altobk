@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import ChargingSessionModel from "../models/ChargingSessionModel.js";
 import BookingModel from "../models/BookingModel.js";
 import NearestStationModel from "../models/NearestStationModel.js";
+import { liveChargingState } from "../utils/chargingSimulation.js";
 
 // How long a shared link keeps working after charging ends.
 export const SHARE_TTL_AFTER_END_MS = 24 * 60 * 60 * 1000;
@@ -61,11 +62,11 @@ export const GetPublicSessionService = async (token) => {
   ]);
 
   const charging = session.status === "Charging";
-  // Live values are whatever the driver's app last calculated; updatedAt says when.
-  const updatedAt = session.updatedAt ? new Date(session.updatedAt) : new Date();
-  const estimatedEndAt = charging && session.timeRemainingMs > 0
-    ? new Date(updatedAt.getTime() + session.timeRemainingMs)
-    : null;
+  // Worked out now from the start point, so the page is current even when
+  // the driver's app isn't open.
+  const live = charging ? liveChargingState(session) : null;
+  const updatedAt = charging ? new Date() : session.updatedAt ? new Date(session.updatedAt) : new Date();
+  const estimatedEndAt = live && live.timeRemainingMs > 0 ? live.estimatedEndAt : null;
   const hasCoords = station && (station.latitude || station.longitude);
 
   return {
@@ -79,8 +80,8 @@ export const GetPublicSessionService = async (token) => {
       connectorType: session.connectorType || null,
       vehicleName: booking?.vehicleName || null,
       status: session.status,
-      batteryPercent: session.batteryPercent || 0,
-      kwhDelivered: ENDED.includes(session.status) ? session.energyDelivered || session.kwhUsed || 0 : session.kwhUsed || 0,
+      batteryPercent: live ? live.batteryPercent : session.batteryPercent || 0,
+      kwhDelivered: live ? live.kwhUsed : ENDED.includes(session.status) ? session.energyDelivered || session.kwhUsed || 0 : session.kwhUsed || 0,
       // Charging is simulated; there's no real power reading.
       powerKw: null,
       startedAt: session.startedAt,

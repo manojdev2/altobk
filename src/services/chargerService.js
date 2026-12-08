@@ -3,6 +3,7 @@ import ChargerModel from "../models/ChargerModel.js";
 import NearestStationModel from "../models/NearestStationModel.js";
 import ChargingSessionModel from "../models/ChargingSessionModel.js";
 import BookingModel from "../models/BookingModel.js";
+import { liveChargingState } from "../utils/chargingSimulation.js";
 
 // Results carry an HTTP code so the controller can answer 404 for "no such
 // station" (the admin app treats a 404 *with* this envelope as a real
@@ -105,6 +106,8 @@ const loadStation = async (stationId) => {
   return NearestStationModel.findById(stationId).select("name");
 };
 
+const pickLive = (live) => ({ batteryPercent: live.batteryPercent, kwhDelivered: live.kwhUsed });
+
 // ─── GET /admin/stations/:id/chargers ───
 export const AdminGetStationChargersService = async (stationId) => {
   const station = await loadStation(stationId);
@@ -113,7 +116,7 @@ export const AdminGetStationChargersService = async (stationId) => {
   const [chargers, sessions] = await Promise.all([
     ChargerModel.find({ stationId }).sort({ label: 1 }).lean(),
     ChargingSessionModel.find({ stationId, status: "Charging" })
-      .select("bookingId batteryPercent kwhUsed startedAt connectorType updatedAt")
+      .select("bookingId batteryPercent kwhUsed startedAt connectorType updatedAt chargingDuration extensions simStartKwh simStartBattery")
       .lean(),
   ]);
 
@@ -158,8 +161,7 @@ export const AdminGetStationChargersService = async (stationId) => {
                   sessionId: s._id,
                   bookingId: s.bookingId,
                   vehicleName: vehicleByBooking.get(String(s.bookingId)) || null,
-                  batteryPercent: s.batteryPercent,
-                  kwhDelivered: s.kwhUsed,
+                  ...pickLive(liveChargingState(s)),
                   // Charging is simulated; there's no real power reading.
                   powerKw: null,
                   startedAt: s.startedAt,
