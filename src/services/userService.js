@@ -31,7 +31,8 @@ import {
   getPaymentSettings,
 } from "./paymentService.js";
 
-const GOOGLE_API_KEY = "AIzaSyCElkUva1jaYxMwnBLXjqukwUksFm5H4L8";
+// Same variable as the geocoding helper (stationHelpers.js). Never put the key in code.
+const GOOGLE_API_KEY = process.env.GOOGLE_MAPS_API_KEY || "";
 
 // ── Helper: recalculate station rating & reviewCount after a review ────────
 const updateStationRating = async (stationId) => {

@@ -1,6 +1,7 @@
 // Server-side Google Places lookup for real-world EV chargers, used as a
 // fallback when no bookable station exists near a trip waypoint.
-const GOOGLE_PLACES_API_KEY = "AIzaSyDAUhNkL--7MVKHtlFuR3acwa7ED-cIoAU";
+// Same variable as the geocoding helper (stationHelpers.js). Never put the key in code.
+const GOOGLE_PLACES_API_KEY = process.env.GOOGLE_MAPS_API_KEY || "";
 
 export const findNearestGoogleCharger = async (lat, lng, radiusMeters = 30000) => {
   try {

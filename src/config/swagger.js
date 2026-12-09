@@ -3474,7 +3474,7 @@ const swaggerDefinition = {
                   sslcommerzEnabled:    { type: "boolean", example: true, description: "Enable/disable SSLCommerz gateway" },
                   savedCardEnabled:     { type: "boolean", example: true, description: "Enable/disable Saved Card payment" },
                   stripePublishableKey: { type: "string", example: "pk_test_51SwH2S0BRjy0fFY4..." },
-                  stripeSecretKey:      { type: "string", example: "sk_test_51SwH2S0BRjy0fFY4..." },
+                  stripeSecretKey:      { type: "string", example: "sk_test_..." },
                   stripeWebhookSecret:  { type: "string", example: "whsec_1abc..." },
                   sslStoreId:           { type: "string", example: "sazza694eb99831101" },
                   sslStorePassword:     { type: "string", example: "sazza694eb99831101@ssl" },
