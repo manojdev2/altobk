@@ -15,6 +15,7 @@ import PaymentCardModel from "../models/PaymentCardModel.js";
 import ChargingSessionModel from "../models/ChargingSessionModel.js";
 import { recordEmissionsForSession } from "./carbonService.js";
 import { liveChargingState, totalDurationMs } from "../utils/chargingSimulation.js";
+import { extensionCost, extensionOptions, MAX_EXTEND_MINS } from "../utils/extensionPricing.js";
 import AppSettingsModel from "../models/AppSettingsModel.js";
 // Email/OTP verification disabled — see RegisterService, VerifyOTPService,
 // ResendOTPService, ForgotPasswordService, VerifyForgotOTPService below.
@@ -2212,7 +2213,8 @@ export const StartChargingService = async (user_id, sessionId) => {
       if (earlyCheck) return earlyCheck;
     }
 
-    // Fetch station for costPerKwh
+    // Price per hour at start, for the record. Extensions are priced from
+    // the station when they're added (utils/extensionPricing.js).
     const station = await NearestStationModel.findById(session.stationId);
 
     session.status          = "Charging";
@@ -2220,7 +2222,7 @@ export const StartChargingService = async (user_id, sessionId) => {
     session.simStartKwh     = session.kwhUsed || 0;
     session.simStartBattery = session.batteryPercent || 0;
     session.timeRemainingMs = totalDurationMs(session);
-    session.costPerKwh      = station?.pricePerHourValue || 0.75;
+    session.pricePerHour    = station?.pricePerHourValue || 0;
     await session.save();
 
     return {
@@ -2306,11 +2308,15 @@ export const StopChargingService = async (user_id, sessionId) => {
     // driver last saw (no matter how often the app polled).
     const live         = liveChargingState(session, now);
     const kwhDelivered = live.kwhUsed;
-    const costPerKwh   = session.costPerKwh || 0.75;
 
-    // Extend session total cost
-    const extendCharge = session.extensions.reduce((sum, e) => sum + (e.estimatedCost || 0), 0);
-    const totalAmount  = parseFloat((kwhDelivered * costPerKwh + extendCharge).toFixed(2));
+    // What the driver pays: the booking (paid upfront, priced per hour) plus
+    // any extra time. Energy isn't billed separately; costPerKwh is that
+    // total spread over the energy delivered, for information.
+    const booking       = await BookingModel.findById(session.bookingId).select("totalAmount");
+    const bookingAmount = booking?.totalAmount || 0;
+    const extendCharge  = session.extensions.reduce((sum, e) => sum + (e.estimatedCost || 0), 0);
+    const totalAmount   = parseFloat((bookingAmount + extendCharge).toFixed(2));
+    const costPerKwh    = kwhDelivered > 0 ? parseFloat((totalAmount / kwhDelivered).toFixed(2)) : 0;
 
     const hasExtensions = extendCharge > 0;
 
@@ -2323,6 +2329,7 @@ export const StopChargingService = async (user_id, sessionId) => {
     session.batteryPercent   = live.batteryPercent;
     session.timeRemainingMs  = 0;
     session.extendSessionCharge = extendCharge;
+    session.costPerKwh       = costPerKwh;
     session.totalAmount      = totalAmount;
     await session.save();
     if (session.status === "Completed") await recordEmissionsForSession(session);
@@ -2349,9 +2356,11 @@ export const StopChargingService = async (user_id, sessionId) => {
           : "Your booking is confirmed!",
         // ── Summary breakdown ──
         energyDelivered:    kwhDelivered,    // 25.4 kwh
-        costPerKwh:         costPerKwh,      // $0.75
-        extendSessionCharge:extendCharge,    // $175
-        totalAmount:        totalAmount,     // $455
+        bookingAmount:      bookingAmount,   // paid when booking
+        pricePerHour:       session.pricePerHour || 0,
+        costPerKwh:         costPerKwh,      // total ÷ kWh, for information
+        extendSessionCharge:extendCharge,    // still to pay
+        totalAmount:        totalAmount,     // booking + extensions
         // ── Currency ──
         currencyCode:   settings.currencyCode,
         currencySymbol: settings.currencySymbol,
@@ -2369,17 +2378,18 @@ export const StopChargingService = async (user_id, sessionId) => {
 // "Extend Session" bottom-sheet — user picks 10/20/30/50 Min
 export const ExtendSessionService = async (user_id, sessionId, body) => {
   try {
-    const { extendMins } = body;  // 10 | 20 | 30 | 50
+    const extendMins = Number(body?.extendMins);  // 10 | 20 | 30 | 50
 
-    if (!extendMins) return { status: "fail", message: "extendMins is required." };
+    if (!Number.isInteger(extendMins) || extendMins <= 0 || extendMins > MAX_EXTEND_MINS)
+      return { status: "fail", message: `extendMins must be a whole number of minutes, 1 to ${MAX_EXTEND_MINS}.` };
 
     const session = await ChargingSessionModel.findOne({ _id: sessionId, userId: user_id });
     if (!session) return { status: "fail", message: "Session not found." };
     if (session.status !== "Charging") return { status: "fail", message: "Session is not currently charging." };
 
-    // Cost estimate: $40 per extra 10 min (matches UI: 10→$40, 20→$70, 30→$100, 50→$120)
-    const costMap = { 10: 40, 20: 70, 30: 100, 50: 120 };
-    const estimatedCost = costMap[extendMins] || Math.round((extendMins / 10) * 40);
+    // Priced at the station's hourly rate plus tax, like the booking.
+    const station = await NearestStationModel.findById(session.stationId).select("pricePerHourValue taxPercent");
+    const estimatedCost = extensionCost(station, extendMins);
 
     // Extensions count toward the total time; remaining is worked out from it.
     session.extensions.push({ extendMins, estimatedCost });
@@ -2402,12 +2412,37 @@ export const ExtendSessionService = async (user_id, sessionId, body) => {
         currencySymbol: settings.currencySymbol,
         currencyIcon:   settings.currencyIcon,
         // Options list (for UI to render radio buttons)
-        options: [
-          { label: "Extend For 10 Min", mins: 10, cost: 40  },
-          { label: "Extend For 20 Min", mins: 20, cost: 70  },
-          { label: "Extend For 30 Min", mins: 30, cost: 100 },
-          { label: "Extend For 50 Min", mins: 50, cost: 120 },
-        ],
+        options: extensionOptions(station),
+      },
+    };
+  } catch (e) {
+    return { status: "fail", message: e.toString() };
+  }
+};
+
+// ─── GET /ChargingSession/:id/extend-options ─────────────────────────────
+// Prices for the "Extend Session" sheet, before the driver picks one.
+export const GetExtendOptionsService = async (user_id, sessionId) => {
+  try {
+    const session = await ChargingSessionModel.findOne({ _id: sessionId, userId: user_id }).select("stationId status");
+    if (!session) return { status: "fail", message: "Session not found." };
+    if (session.status !== "Charging") return { status: "fail", message: "Session is not currently charging." };
+
+    const [station, settings] = await Promise.all([
+      NearestStationModel.findById(session.stationId).select("pricePerHourValue taxPercent"),
+      AppSettingsModel.getSettings(),
+    ]);
+    return {
+      status: "Success",
+      message: "Extension options.",
+      data: {
+        sessionId: session._id,
+        pricePerHour: station?.pricePerHourValue || 0,
+        taxPercent: station?.taxPercent || 0,
+        options: extensionOptions(station),
+        currencyCode:   settings.currencyCode,
+        currencySymbol: settings.currencySymbol,
+        currencyIcon:   settings.currencyIcon,
       },
     };
   } catch (e) {

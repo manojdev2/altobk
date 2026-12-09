@@ -51,7 +51,8 @@ const ChargingSessionSchema = new mongoose.Schema(
 
     // ── Charging Summary (on Stop) ──
     energyDelivered:    { type: Number, default: 0 },   // 25.4 kwh
-    costPerKwh:         { type: Number, default: 0 },   // 0.75
+    costPerKwh:         { type: Number, default: 0 },   // total ÷ kWh, set at stop (information only)
+    pricePerHour:       { type: Number, default: 0 },   // station's hourly price when charging started
     extendSessionCharge:{ type: Number, default: 0 },   // 175 (extra from extending)
     totalAmount:        { type: Number, default: 0 },   // 455
 

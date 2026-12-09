@@ -58,6 +58,7 @@ import {
   GetChargingStatus,
   StopCharging,
   ExtendSession,
+  GetExtendOptions,
   GetChargingSummary,
   PayChargingSession,
   SubmitChargingReview,
@@ -174,6 +175,7 @@ router.post("/ChargingSession/:id/start",       AuthVerification, StartCharging)
 router.get("/ChargingSession/:id/status",       AuthVerification, GetChargingStatus);    // Screen 3: Live 45% / 00:18:30
 router.post("/ChargingSession/:id/stop",        AuthVerification, StopCharging);         // Screen 4: Stop Charging
 router.post("/ChargingSession/:id/extend",      AuthVerification, ExtendSession);        // Screen 5: Extend Session
+router.get("/ChargingSession/:id/extend-options", AuthVerification, GetExtendOptions);  // Prices for the extend sheet
 router.get("/ChargingSession/:id/summary",      AuthVerification, GetChargingSummary);   // Screen 6: Charging Stopped summary
 router.post("/ChargingSession/:id/pay",         AuthVerification, PayChargingSession);   // Screen 7: Proceed to Pay (extension charges)
 router.post("/ChargingSession/:id/review",      AuthVerification, SubmitChargingReview); // Give Review after Proceed to Pay

@@ -7,6 +7,7 @@ import {
   CreateBookingService,
   DeleteVehicleService,
   ExtendSessionService,
+  GetExtendOptionsService,
   ForgotPasswordService,
   GetBookingsService,
   GetChargingStationService,
@@ -631,6 +632,12 @@ export const ExtendSession = async (req, res) => {
   const result = await ExtendSessionService(user_id, id, req.body);
   const statusCode = result.status === "Success" ? 200 : 400;
   return res.status(statusCode).json(result);
+};
+
+// ─── Extension prices (GET /ChargingSession/:id/extend-options) ───
+export const GetExtendOptions = async (req, res) => {
+  const result = await GetExtendOptionsService(req.headers.user_id, req.params.id);
+  return res.status(result.status === "Success" ? 200 : 400).json(result);
 };
 
 // ─── Screen 6: Charging Summary / Stopped (GET /ChargingSession/:id/summary) ───
