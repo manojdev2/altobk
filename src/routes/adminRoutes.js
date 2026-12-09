@@ -35,6 +35,9 @@ import {
   AdminUpdateCharger,
   AdminDeleteCharger,
   AdminEnergyReport,
+  AdminRankAttention,
+  AdminGetCarbonMethodology,
+  AdminUpdateCarbonMethodology,
 } from "../controllers/opsController.js";
 
 const router = express.Router();
@@ -83,7 +86,10 @@ router.get("/admin/bookings", AdminAuth, AdminGetBookings);
 router.get("/admin/reviews",  AdminAuth, AdminGetReviews);
 
 // Reports
-router.get("/admin/reports/energy", AdminAuth, AdminEnergyReport);   // ?from=YYYY-MM-DD&to=YYYY-MM-DD
+router.get("/admin/reports/energy", AdminAuth, AdminEnergyReport);
+router.post("/admin/attention/rank", AdminAuth, AdminRankAttention);
+router.get("/admin/carbon-methodology", AdminAuth, AdminGetCarbonMethodology);
+router.put("/admin/carbon-methodology", AdminAuth, AdminUpdateCarbonMethodology);    // AI order + reasons for the dashboard queue   // ?from=YYYY-MM-DD&to=YYYY-MM-DD
 
 // App Settings (payment keys, currency, gateway toggles)
 router.get("/admin/settings", AdminAuth, AdminGetSettings);

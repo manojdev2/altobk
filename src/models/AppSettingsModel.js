@@ -51,6 +51,24 @@ const AppSettingsSchema = new mongoose.Schema(
     // ══════════════════════════════════
     sslMinAmount:    { type: Number, default: 10 },
     stripeMinAmount: { type: Number, default: 100 },
+
+    // ══════════════════════════════════
+    //  CO2 METHODOLOGY (admin override)
+    // ══════════════════════════════════
+    // Unset = the defaults in utils/carbonMethodology.js.
+    carbon: {
+      type: new mongoose.Schema(
+        {
+          version:                     { type: String },
+          gridEmissionFactorKgPerKwh:  { type: Number },
+          iceEquivalentFactorKgPerKwh: { type: Number },
+          source:                      { type: String, default: "" },
+          reviewedAt:                  { type: Date },
+        },
+        { _id: false }
+      ),
+      default: undefined,
+    },
   },
   { timestamps: true }
 );

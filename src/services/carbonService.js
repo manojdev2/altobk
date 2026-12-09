@@ -1,12 +1,7 @@
 import EmissionsLedgerModel from "../models/EmissionsLedgerModel.js";
 import UserModel from "../models/UserModel.js";
 import FleetModel from "../models/FleetModel.js";
-import {
-  METHODOLOGY_VERSION,
-  GRID_EMISSION_FACTOR_KG_PER_KWH,
-  ICE_EQUIVALENT_FACTOR_KG_PER_KWH,
-  computeEmissionsAvoidedKg,
-} from "../utils/carbonMethodology.js";
+import { avoidedKgFor, getMethodology } from "../utils/carbonMethodology.js";
 
 // Called right after a charging session reaches "Completed" (from either
 // StopChargingService's no-extension path or PayChargingSessionService's
@@ -19,7 +14,7 @@ export const recordEmissionsForSession = async (session) => {
     const exists = await EmissionsLedgerModel.exists({ sessionId: session._id });
     if (exists) return;
 
-    const user = await UserModel.findById(session.userId).select("fleetId");
+    const [user, m] = await Promise.all([UserModel.findById(session.userId).select("fleetId"), getMethodology()]);
 
     await EmissionsLedgerModel.create({
       sessionId: session._id,
@@ -29,10 +24,10 @@ export const recordEmissionsForSession = async (session) => {
       stationId: session.stationId,
       stationName: session.stationName,
       kwhDelivered: session.energyDelivered,
-      methodologyVersion: METHODOLOGY_VERSION,
-      gridEmissionFactorKgPerKwh: GRID_EMISSION_FACTOR_KG_PER_KWH,
-      iceEquivalentFactorKgPerKwh: ICE_EQUIVALENT_FACTOR_KG_PER_KWH,
-      emissionsAvoidedKg: computeEmissionsAvoidedKg(session.energyDelivered),
+      methodologyVersion: m.version,
+      gridEmissionFactorKgPerKwh: m.gridEmissionFactorKgPerKwh,
+      iceEquivalentFactorKgPerKwh: m.iceEquivalentFactorKgPerKwh,
+      emissionsAvoidedKg: avoidedKgFor(session.energyDelivered, m),
       sessionCompletedAt: session.stoppedAt || new Date(),
     });
   } catch (e) {
@@ -62,7 +57,10 @@ export const GetFleetEmissionsSummaryService = async (user_id) => {
     const { error, fleet, memberIds } = await requireOwnedFleet(user_id);
     if (error) return { status: "fail", message: error };
 
-    const entries = await EmissionsLedgerModel.find({ userId: { $in: memberIds } }).sort({ sessionCompletedAt: 1 });
+    const [entries, m] = await Promise.all([
+      EmissionsLedgerModel.find({ userId: { $in: memberIds } }).sort({ sessionCompletedAt: 1 }),
+      getMethodology(),
+    ]);
 
     const totalKwh = entries.reduce((s, e) => s + e.kwhDelivered, 0);
     const totalAvoidedKg = entries.reduce((s, e) => s + e.emissionsAvoidedKg, 0);
@@ -82,9 +80,9 @@ export const GetFleetEmissionsSummaryService = async (user_id) => {
       message: "Fleet emissions summary.",
       data: {
         fleetName: fleet.name,
-        methodologyVersion: METHODOLOGY_VERSION,
-        gridEmissionFactorKgPerKwh: GRID_EMISSION_FACTOR_KG_PER_KWH,
-        iceEquivalentFactorKgPerKwh: ICE_EQUIVALENT_FACTOR_KG_PER_KWH,
+        methodologyVersion: m.version,
+        gridEmissionFactorKgPerKwh: m.gridEmissionFactorKgPerKwh,
+        iceEquivalentFactorKgPerKwh: m.iceEquivalentFactorKgPerKwh,
         sessionsCounted: entries.length,
         totalKwhDelivered: Math.round(totalKwh * 10) / 10,
         totalEmissionsAvoidedKg: Math.round(totalAvoidedKg * 10) / 10,

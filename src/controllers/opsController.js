@@ -5,6 +5,8 @@ import {
   AdminDeleteChargerService,
 } from "../services/chargerService.js";
 import { AdminEnergyReportService } from "../services/reportService.js";
+import { AdminRankAttentionService } from "../services/attentionService.js";
+import { AdminGetCarbonMethodologyService, AdminUpdateCarbonMethodologyService } from "../services/carbonSettingsService.js";
 import { CreateShareLinkService, GetPublicSessionService } from "../services/shareService.js";
 
 // Services return { status, code?, message, data? }. `code` lets a service
@@ -32,6 +34,13 @@ export const AdminDeleteCharger = handle((req) => AdminDeleteChargerService(req.
 
 // Reports (admin)
 export const AdminEnergyReport = handle((req) => AdminEnergyReportService(req.query));
+
+// CO2 methodology (admin)
+export const AdminGetCarbonMethodology = handle(() => AdminGetCarbonMethodologyService());
+export const AdminUpdateCarbonMethodology = handle((req) => AdminUpdateCarbonMethodologyService(req.body));
+
+// Attention queue ranking (admin)
+export const AdminRankAttention = handle((req) => AdminRankAttentionService(req.body));
 
 // Share link (driver) and public status (no auth)
 export const CreateShareLink = handle((req) => CreateShareLinkService(req.headers.user_id, req.params.id));

@@ -1,12 +1,7 @@
 import ChargingSessionModel from "../models/ChargingSessionModel.js";
 import BookingModel from "../models/BookingModel.js";
 import EmissionsLedgerModel from "../models/EmissionsLedgerModel.js";
-import {
-  METHODOLOGY_VERSION,
-  GRID_EMISSION_FACTOR_KG_PER_KWH,
-  ICE_EQUIVALENT_FACTOR_KG_PER_KWH,
-  computeEmissionsAvoidedKg,
-} from "../utils/carbonMethodology.js";
+import { DEFAULT_METHODOLOGY, avoidedKgFor, getMethodology, reviewDue } from "../utils/carbonMethodology.js";
 
 // Days in the report are the platform's local days, not UTC days.
 export const REPORT_TIMEZONE = process.env.REPORT_TIMEZONE || "Asia/Dhaka";
@@ -39,7 +34,7 @@ const round = (n, d = 1) => Math.round(n * 10 ** d) / 10 ** d;
  *
  * rows: { day, kwh, revenue, avoidedKg, stationId, stationName, connectorType, brand }
  */
-export const buildEnergyReport = (from, to, rows) => {
+export const buildEnergyReport = (from, to, rows, m = DEFAULT_METHODOLOGY) => {
   const daily = new Map(daysBetween(from, to).map((d) => [d, { date: d, kwh: 0, sessions: 0, emissionsAvoidedKg: 0 }]));
   const byStation = new Map();
   const byConnector = new Map();
@@ -81,9 +76,12 @@ export const buildEnergyReport = (from, to, rows) => {
       emissionsAvoidedKg: round(totals.emissionsAvoidedKg),
     },
     methodology: {
-      version: METHODOLOGY_VERSION,
-      gridEmissionFactorKgPerKwh: GRID_EMISSION_FACTOR_KG_PER_KWH,
-      iceEquivalentFactorKgPerKwh: ICE_EQUIVALENT_FACTOR_KG_PER_KWH,
+      version: m.version,
+      gridEmissionFactorKgPerKwh: m.gridEmissionFactorKgPerKwh,
+      iceEquivalentFactorKgPerKwh: m.iceEquivalentFactorKgPerKwh,
+      source: m.source,
+      reviewedAt: m.reviewedAt,
+      reviewDue: m.reviewDue ?? reviewDue(m),
     },
     daily: [...daily.values()].map((d) => ({ ...d, kwh: round(d.kwh), emissionsAvoidedKg: round(d.emissionsAvoidedKg) })),
     byStation: finish(byStation),
@@ -111,9 +109,10 @@ export const AdminEnergyReportService = async (query) => {
     .select("bookingId stationId stationName connectorType energyDelivered extendSessionCharge stoppedAt")
     .lean();
 
-  const [bookings, ledger] = await Promise.all([
+  const [bookings, ledger, m] = await Promise.all([
     BookingModel.find({ _id: { $in: sessions.map((s) => s.bookingId) } }).select("vehicleName totalAmount isPaid").lean(),
     EmissionsLedgerModel.find({ sessionId: { $in: sessions.map((s) => s._id) } }).select("sessionId emissionsAvoidedKg").lean(),
+    getMethodology(),
   ]);
   const bookingById = new Map(bookings.map((b) => [String(b._id), b]));
   const avoidedBySession = new Map(ledger.map((l) => [String(l.sessionId), l.emissionsAvoidedKg]));
@@ -127,7 +126,7 @@ export const AdminEnergyReportService = async (query) => {
       revenue: (b?.isPaid ? b.totalAmount || 0 : 0) + (s.extendSessionCharge || 0),
       // The ledger snapshot is authoritative; older sessions from before the
       // ledger existed fall back to the current methodology.
-      avoidedKg: avoidedBySession.get(String(s._id)) ?? computeEmissionsAvoidedKg(kwh),
+      avoidedKg: avoidedBySession.get(String(s._id)) ?? avoidedKgFor(kwh, m),
       stationId: s.stationId,
       stationName: s.stationName,
       connectorType: s.connectorType,
@@ -135,5 +134,5 @@ export const AdminEnergyReportService = async (query) => {
     };
   });
 
-  return { status: "Success", message: "Energy report.", data: buildEnergyReport(from, to, rows) };
+  return { status: "Success", message: "Energy report.", data: buildEnergyReport(from, to, rows, m) };
 };
