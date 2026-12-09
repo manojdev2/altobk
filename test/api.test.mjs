@@ -196,6 +196,29 @@ test("CO2 method: defaults, then an admin override applies to new charges only",
   assert.equal(r.json.data.isDefault, true);
 });
 
+// ── Share link ──
+
+test("share returns a full link when PUBLIC_WEB_URL is set", async () => {
+  const s = await newSession();
+  await call("POST", `/ChargingSession/${s._id}/start`, { token: driverToken });
+  const prev = process.env.PUBLIC_WEB_URL;
+  try {
+    delete process.env.PUBLIC_WEB_URL;
+    let r = await call("POST", `/ChargingSession/${s._id}/share`, { token: driverToken });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.data.url, null);
+    const token = r.json.data.token;
+    process.env.PUBLIC_WEB_URL = "https://app.example.com/";
+    r = await call("POST", `/ChargingSession/${s._id}/share`, { token: driverToken });
+    assert.equal(r.json.data.url, `https://app.example.com/track/${token}`);
+    process.env.PUBLIC_WEB_URL = "javascript:alert(1)";
+    r = await call("POST", `/ChargingSession/${s._id}/share`, { token: driverToken });
+    assert.equal(r.json.data.url, null);
+  } finally {
+    if (prev === undefined) delete process.env.PUBLIC_WEB_URL; else process.env.PUBLIC_WEB_URL = prev;
+  }
+});
+
 // ── Attention ranking ──
 
 const items = () => [

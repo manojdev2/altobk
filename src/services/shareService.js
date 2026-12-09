@@ -24,6 +24,14 @@ export const isShareExpired = (session, now = Date.now()) => {
 // 24 random bytes = 192 bits, base64url so it's safe in a path.
 const newToken = () => crypto.randomBytes(24).toString("base64url");
 
+// The customer website, which serves the public page at /track/:token. The
+// mobile app has no web address of its own, so it needs the full link from
+// here. Unset: url is null and only the token is returned.
+const publicTrackUrl = (token) => {
+  const origin = (process.env.PUBLIC_WEB_URL || "").trim().replace(/\/+$/, "");
+  return /^https?:\/\/[^/\s]+$/.test(origin) ? `${origin}/track/${encodeURIComponent(token)}` : null;
+};
+
 // ─── POST /ChargingSession/:id/share ───
 // Only the driver who owns the session can share it. Returns the existing
 // token if there is one, so re-sharing doesn't break links already sent.
@@ -41,7 +49,7 @@ export const CreateShareLinkService = async (user_id, sessionId) => {
   return {
     status: "Success",
     message: "Share link ready.",
-    data: { token: session.shareToken, expiresAt: shareExpiresAt(session) },
+    data: { token: session.shareToken, url: publicTrackUrl(session.shareToken), expiresAt: shareExpiresAt(session) },
   };
 };
 
