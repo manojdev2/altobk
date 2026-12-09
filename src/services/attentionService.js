@@ -120,8 +120,16 @@ const ruleReason = (item, f, sym) => {
       ? `Earned ${money(f.revenue30d, sym)} from ${f.bookings30d} bookings in 30 days; every hour down loses bookings.`
       : "Drivers can't book it while it's down.";
   }
-  if (item.kind === "cancellations") return `${f.cancelled30d} of ${f.bookings30d} bookings cancelled in 30 days${f.chargersDown ? `, and ${f.chargersDown} charger${f.chargersDown > 1 ? "s are" : " is"} faulted or offline` : ""}.`;
-  if (item.kind === "listing") return f.daysListed != null ? `Waiting ${f.daysListed} day${f.daysListed === 1 ? "" : "s"} for review.` : "Waiting for review.";
+  if (item.kind === "cancellations") {
+    // The item's own detail already gives the counts; say what it may mean.
+    if (f.chargersDown) return `${f.chargersDown} charger${f.chargersDown > 1 ? "s are" : " is"} faulted or offline here, a likely cause.`;
+    if (f.status && f.status !== "Available") return `The station is ${f.status.toLowerCase()}, so drivers who booked may be finding it closed.`;
+    return "Each cancellation is a driver turned away; check the charger, price and listing details.";
+  }
+  if (item.kind === "listing") {
+    if (f.daysListed == null) return "Waiting for review.";
+    return f.daysListed === 0 ? "Listed today; drivers can't see it until approved." : `Waiting ${f.daysListed} day${f.daysListed === 1 ? "" : "s"} for review.`;
+  }
   return "";
 };
 
