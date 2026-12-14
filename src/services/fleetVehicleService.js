@@ -15,9 +15,16 @@ const STATUSES = ["active", "in_workshop", "off_road"];
 const DOC_KINDS = ["registration", "insurance", "fitness", "permit", "other"];
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+// A real number, or a numeric string; blanks, null and booleans are not readings.
+const toNumber = (v) => {
+  if (typeof v === "number") return v;
+  if (typeof v === "string" && v.trim() !== "") return Number(v);
+  return NaN;
+};
+
 const num = (v, min, max, label) => {
   if (v === null || v === "") return { value: null };
-  const n = Number(v);
+  const n = toNumber(v);
   if (!Number.isFinite(n) || n < min || n > max) return { error: `${label} must be between ${min} and ${max}.` };
   return { value: n };
 };
@@ -234,14 +241,16 @@ const detailOf = async (vehicle, { hideCosts = false } = {}) => {
   d.bookings = JSON.parse(JSON.stringify(bookings));
   d.drivers = [...(d.assignments || [])].reverse().map((a) => ({ ...a, name: names.get(String(a.driverUserId)) || null }));
   d.maintenance = [...(d.maintenance || [])].sort((a, b) => new Date(b.at) - new Date(a.at));
-  if (hideCosts) d.maintenance = d.maintenance.map(({ cost, ...m }) => m);
+  if (hideCosts) {
+    d.maintenance = d.maintenance.map(({ cost, ...m }) => m);
+    d.bookings = d.bookings.map(({ totalAmount, isPaid, ...b }) => b);
+  }
   return d;
 };
 
 const percentOf = (body) => {
   const p = body?.percent;
-  if (typeof p !== "number" && typeof p !== "string") return null;
-  const n = Number(p);
+  const n = toNumber(p);
   return Number.isInteger(n) && n >= 0 && n <= 100 ? n : null;
 };
 
@@ -350,7 +359,7 @@ export const DriverDefectService = (user_id, body) =>
 
 export const DriverOdometerService = (user_id, body) =>
   withMine(user_id, (v) => {
-    const km = Number(body?.km);
+    const km = toNumber(body?.km);
     if (!Number.isFinite(km) || km < 0 || km > 2_000_000) return "Enter the odometer reading in km.";
     if (v.odometerKm !== null && km < v.odometerKm) return `The odometer can't go below ${v.odometerKm} km.`;
     v.odometerKm = km;

@@ -130,6 +130,10 @@ test("driver: sees only their vehicle, reports charge (0 is real), defects and o
   assert.equal((await call("POST", "/Fleets/my-vehicle/charge", { token: soloToken, body: { percent: 101 } })).status, 400);
   assert.equal((await call("POST", "/Fleets/my-vehicle/charge", { token: soloToken, body: { percent: -1 } })).status, 400);
   assert.equal((await call("POST", "/Fleets/my-vehicle/charge", { token: soloToken, body: { percent: 50.5 } })).status, 400);
+  for (const percent of ["", " ", null, true])
+    assert.equal((await call("POST", "/Fleets/my-vehicle/charge", { token: soloToken, body: { percent } })).status, 400, `percent ${JSON.stringify(percent)}`);
+  for (const km of ["", " ", null, true])
+    assert.equal((await call("POST", "/Fleets/my-vehicle/odometer", { token: soloToken, body: { km } })).status, 400, `km ${JSON.stringify(km)}`);
 
   assert.equal((await call("POST", "/Fleets/my-vehicle/odometer", { token: soloToken, body: { km: 900 } })).status, 400);
   assert.equal((await call("POST", "/Fleets/my-vehicle/odometer", { token: soloToken, body: { km: 1200 } })).json.data.odometerKm, 1200);
@@ -183,6 +187,26 @@ test("owner: maintenance log, owner readings, detail lists the vehicle's booking
   const mine = (await call("GET", "/Fleets/my-vehicle", { token: memberToken })).json.data;
   assert.equal(mine.code, "EV-20");
   assert.equal(mine.maintenance[0].cost, undefined);
+  assert.equal(mine.bookings.length, 1);
+  assert.equal(mine.bookings[0].totalAmount, undefined);
+  assert.equal(mine.bookings[0].isPaid, undefined);
+});
+
+test("depot plan bookings carry the driver's vehicle", async () => {
+  const v = (await call("POST", "/Fleets/vehicles", { token: ownerToken, body: { code: "EV-30", driverUserId: String(member._id) } })).json.data;
+  const station = await Station.create({ name: "Night Depot", latitude: 23.8, longitude: 90.4, pricePerHourValue: 20, slots: [] });
+  const r = await call("POST", "/Fleets/depot-schedule/approve", { token: ownerToken, body: { assigned: [{
+    userId: String(member._id), stationId: String(station._id), date: "22 Dec, Tue",
+    slots: [{ startTime: "11:00 PM", endTime: "11:30 PM" }], amountEstimation: 100, tax: 5,
+    vehicleName: "Van", vehiclePlate: "P", vehicleImage: "", connectorType: "CCS2",
+  }] } });
+  assert.equal(r.status, 200, r.text);
+  const booking = await Booking.findOne({ userId: member._id, stationName: "Night Depot" }).lean();
+  assert.ok(booking, "depot booking saved");
+  assert.equal(String(booking.fleetVehicleId), String(v._id));
+  // Hand the member back to EV-20 for the tests that follow.
+  const ev20 = (await list()).find((x) => x.code === "EV-20");
+  await call("PUT", `/Fleets/vehicles/${ev20._id}`, { token: ownerToken, body: { driverUserId: String(member._id) } });
 });
 
 // ── Task 4: admin overview and dashboard summary ──

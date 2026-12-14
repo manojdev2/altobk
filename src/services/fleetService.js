@@ -10,7 +10,7 @@ import AppSettingsModel from "../models/AppSettingsModel.js";
 import { askGemini } from "../utils/geminiHelper.js";
 import { rankStationsByScore } from "../utils/stationScore.js";
 import { generateNext7Dates } from "../utils/stationHelpers.js";
-import { vehicleSummary } from "./fleetVehicleService.js";
+import { vehicleSummary, assignedVehicleId } from "./fleetVehicleService.js";
 
 const generateInviteCode = () => crypto.randomBytes(3).toString("hex").toUpperCase(); // e.g. "A1B2C3"
 
@@ -355,9 +355,11 @@ const commitDepotAssignmentPlan = async (assigned) => {
     const perSlotAmount = parseFloat((a.amountEstimation / a.slots.length).toFixed(2));
     const perSlotTax = parseFloat((a.tax / a.slots.length).toFixed(2));
     const bookingIds = [];
+    const fleetVehicleId = await assignedVehicleId(a.userId).catch(() => null);
 
     for (const slot of a.slots) {
       const booking = await BookingModel.create({
+        ...(fleetVehicleId ? { fleetVehicleId } : {}),
         userId: a.userId,
         stationId: station._id,
         stationName: station.name,
