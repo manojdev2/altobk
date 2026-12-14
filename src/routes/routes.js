@@ -65,6 +65,7 @@ import {
   GetAppSettings,
 } from "../controllers/usercontroller.js";
 import { AuthVerification } from "../middlewares/authverification.js";
+import { ListFleetVehicles, CreateFleetVehicle, UpdateFleetVehicle, ArchiveFleetVehicle } from "../controllers/fleetVehicleController.js";
 
 const router = express.Router();
 
@@ -133,6 +134,10 @@ router.post("/Fleets/ask", AuthVerification, AskFleetAssistant);
 router.get("/Fleets/charging-stations", AuthVerification, GetFleetChargingStations);
 router.get("/Fleets/emissions/summary", AuthVerification, GetFleetEmissionsSummary);
 router.get("/Fleets/emissions/export", AuthVerification, ExportFleetEmissionsReport);
+router.get("/Fleets/vehicles", AuthVerification, ListFleetVehicles);
+router.post("/Fleets/vehicles", AuthVerification, CreateFleetVehicle);
+router.put("/Fleets/vehicles/:id", AuthVerification, UpdateFleetVehicle);
+router.delete("/Fleets/vehicles/:id", AuthVerification, ArchiveFleetVehicle);
 router.get("/StationDetail/:id", AuthVerification, GetStationDetail);
 router.get("/StationDetails/:id", AuthVerification, GetStationDetail);  // alias (Flutter uses plural)
 router.get("/Stations/:id/slots", AuthVerification, GetAvailableSlots); // date-wise slot availability

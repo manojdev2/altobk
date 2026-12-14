@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
-    "test": "node --test --test-concurrency=1 test/api.test.mjs test/dispatch.test.mjs test/fleetVehicleState.test.mjs"
+    "test": "node --test --test-concurrency=1 test/api.test.mjs test/dispatch.test.mjs test/fleetVehicleState.test.mjs test/fleetVehicles.test.mjs"
   },
   "keywords": [],
   "author": "",

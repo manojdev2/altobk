@@ -87,3 +87,18 @@ test("deriveVehicle bundles everything", () => {
   assert.deepEqual(d.alerts, []);
   assert.equal(d.driverName, "Rahim");
 });
+
+test("sanitize: code required, numbers checked, unknown keys dropped", async () => {
+  const { sanitizeFleetVehicle } = await import("../src/services/fleetVehicleService.js");
+  assert.ok(sanitizeFleetVehicle({}).error);
+  const ok = sanitizeFleetVehicle({ code: " ev-1 ", batteryKwh: "60", foo: 1 }).data;
+  assert.equal(ok.code, "ev-1");
+  assert.equal(ok.batteryKwh, 60);
+  assert.ok(!("foo" in ok));
+  assert.ok(sanitizeFleetVehicle({ code: "x", status: "parked" }).error);
+  assert.ok(sanitizeFleetVehicle({ code: "x", batteryKwh: 301 }).error);
+  assert.ok(sanitizeFleetVehicle({ code: "x".repeat(17) }).error);
+  assert.ok(sanitizeFleetVehicle({ code: "x", documents: [{ kind: "insurance", expiresAt: "nope" }] }).error);
+  assert.equal(sanitizeFleetVehicle({ driverUserId: "" }, true).data.driverUserId, null);
+  assert.ok(sanitizeFleetVehicle({ driverUserId: "abc" }, true).error);
+});
