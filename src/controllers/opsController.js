@@ -8,6 +8,11 @@ import { AdminEnergyReportService } from "../services/reportService.js";
 import { AdminRankAttentionService } from "../services/attentionService.js";
 import { AdminGetCarbonMethodologyService, AdminUpdateCarbonMethodologyService } from "../services/carbonSettingsService.js";
 import { CreateShareLinkService, GetPublicSessionService } from "../services/shareService.js";
+import {
+  GetTechniciansService, CreateTechnicianService, UpdateTechnicianService, DeleteTechnicianService,
+  GetWorkOrdersService, GetWorkOrderService, CreateWorkOrderService, UpdateWorkOrderService,
+  AddWorkOrderNoteService, DeleteWorkOrderService,
+} from "../services/dispatchService.js";
 
 // Services return { status, code?, message, data? }. `code` lets a service
 // ask for 404 instead of the usual 400 on failure; it isn't sent to clients.
@@ -41,6 +46,19 @@ export const AdminUpdateCarbonMethodology = handle((req) => AdminUpdateCarbonMet
 
 // Attention queue ranking (admin)
 export const AdminRankAttention = handle((req) => AdminRankAttentionService(req.body));
+
+// Dispatch: technicians and work orders (admin)
+const by = (req) => req.admin?.name || req.admin?.email || "Admin";
+export const AdminGetTechnicians = handle(() => GetTechniciansService());
+export const AdminCreateTechnician = handle((req) => CreateTechnicianService(req.body));
+export const AdminUpdateTechnician = handle((req) => UpdateTechnicianService(req.params.id, req.body));
+export const AdminDeleteTechnician = handle((req) => DeleteTechnicianService(req.params.id));
+export const AdminGetWorkOrders = handle((req) => GetWorkOrdersService(req.query));
+export const AdminGetWorkOrder = handle((req) => GetWorkOrderService(req.params.id));
+export const AdminCreateWorkOrder = handle((req) => CreateWorkOrderService(req.body, by(req)));
+export const AdminUpdateWorkOrder = handle((req) => UpdateWorkOrderService(req.params.id, req.body, by(req)));
+export const AdminAddWorkOrderNote = handle((req) => AddWorkOrderNoteService(req.params.id, req.body, by(req)));
+export const AdminDeleteWorkOrder = handle((req) => DeleteWorkOrderService(req.params.id));
 
 // Share link (driver) and public status (no auth)
 export const CreateShareLink = handle((req) => CreateShareLinkService(req.headers.user_id, req.params.id));

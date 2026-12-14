@@ -38,6 +38,16 @@ import {
   AdminRankAttention,
   AdminGetCarbonMethodology,
   AdminUpdateCarbonMethodology,
+  AdminGetTechnicians,
+  AdminCreateTechnician,
+  AdminUpdateTechnician,
+  AdminDeleteTechnician,
+  AdminGetWorkOrders,
+  AdminGetWorkOrder,
+  AdminCreateWorkOrder,
+  AdminUpdateWorkOrder,
+  AdminAddWorkOrderNote,
+  AdminDeleteWorkOrder,
 } from "../controllers/opsController.js";
 
 const router = express.Router();
@@ -77,8 +87,20 @@ router.post  ("/admin/stations/:id/chargers",            AdminAuth, AdminCreateC
 router.put   ("/admin/stations/:id/chargers/:chargerId", AdminAuth, AdminUpdateCharger);
 router.delete("/admin/stations/:id/chargers/:chargerId", AdminAuth, AdminDeleteCharger);
 
+// Dispatch: field technicians and maintenance work orders
+router.get   ("/admin/technicians",          AdminAuth, AdminGetTechnicians);
+router.post  ("/admin/technicians",          AdminAuth, AdminCreateTechnician);
+router.put   ("/admin/technicians/:id",      AdminAuth, AdminUpdateTechnician);
+router.delete("/admin/technicians/:id",      AdminAuth, AdminDeleteTechnician);
+router.get   ("/admin/work-orders",          AdminAuth, AdminGetWorkOrders);     // ?status= &technicianId= &stationId=
+router.post  ("/admin/work-orders",          AdminAuth, AdminCreateWorkOrder);
+router.get   ("/admin/work-orders/:id",      AdminAuth, AdminGetWorkOrder);
+router.put   ("/admin/work-orders/:id",      AdminAuth, AdminUpdateWorkOrder);   // body.restoreCharger puts the charger back online on done
+router.post  ("/admin/work-orders/:id/notes", AdminAuth, AdminAddWorkOrderNote);
+router.delete("/admin/work-orders/:id",      AdminAuth, AdminDeleteWorkOrder);
+
 // Users
-router.get   ("/admin/users",      AdminAuth, AdminGetUsers);
+router.get   ("/admin/users",     AdminAuth, AdminGetUsers);
 router.delete("/admin/users/:id",  AdminAuth, AdminDeleteUser);
 
 // Bookings & Reviews (read-only)

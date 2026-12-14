@@ -274,3 +274,48 @@ test("rank endpoint: admin only, validates input", async () => {
   assert.equal(r.status, 200, r.text);
   assert.equal(r.json.data.ranked.length, 3); // no GEMINI_API_KEY here, so rules
 });
+
+// ── Dispatch: technicians and work orders ──
+
+test("dispatch: work order numbering, auto-schedule, activity and restoring the charger", async () => {
+  assert.equal((await call("GET", "/admin/work-orders")).status, 401);
+  const tech = await call("POST", "/admin/technicians", { token: adminToken, body: { name: "Rafi", skills: ["DC fast", "DC fast", ""], color: "#3B82F6" } });
+  assert.equal(tech.status, 200, tech.text);
+  assert.deepEqual(tech.json.data.skills, ["DC fast"]);
+  assert.equal((await call("POST", "/admin/technicians", { token: adminToken, body: { name: "" } })).status, 400);
+
+  const ch = await Charger.create({ stationId: station._id, label: "Charger 9", status: "faulted",
+    connectors: [{ label: "A", type: "CCS2", status: "faulted" }, { label: "B", type: "Type2", status: "available" }] });
+
+  const a = await call("POST", "/admin/work-orders", { token: adminToken, body: { title: "Fix plug A", chargerId: String(ch._id), priority: "high" } });
+  assert.equal(a.status, 200, a.text);
+  assert.equal(a.json.data.status, "new");
+  assert.equal(a.json.data.stationName, "Gulshan Hub"); // filled from the charger
+  assert.equal(a.json.data.chargerLabel, "Charger 9");
+  const b = await call("POST", "/admin/work-orders", { token: adminToken, body: { title: "Inspect", stationId: String(station._id) } });
+  assert.equal(b.json.data.number, a.json.data.number + 1);
+
+  // Tech + time on a new job moves it to Scheduled.
+  const id = a.json.data._id;
+  const s = await call("PUT", `/admin/work-orders/${id}`, { token: adminToken, body: { technicianId: tech.json.data._id, scheduledStart: "2026-12-12T09:00:00Z" } });
+  assert.equal(s.json.data.status, "scheduled");
+  assert.ok(s.json.data.activity.some((x) => x.text === "Assigned to Rafi"));
+
+  // Can't remove a tech with open work.
+  assert.equal((await call("DELETE", `/admin/technicians/${tech.json.data._id}`, { token: adminToken })).status, 400);
+
+  const n = await call("POST", `/admin/work-orders/${id}/notes`, { token: adminToken, body: { text: "Parts ordered" } });
+  assert.equal(n.json.data.activity.at(-1).text, "Parts ordered");
+
+  const done = await call("PUT", `/admin/work-orders/${id}`, { token: adminToken, body: { status: "done", resolution: "Swapped cable", restoreCharger: true } });
+  assert.equal(done.status, 200, done.text);
+  assert.ok(done.json.data.completedAt);
+  const after = await Charger.findById(ch._id).lean();
+  assert.equal(after.status, "online");
+  assert.deepEqual(after.connectors.map((k) => k.status), ["available", "available"]);
+
+  assert.equal((await call("PUT", `/admin/work-orders/${id}`, { token: adminToken, body: { status: "nope" } })).status, 400);
+  assert.equal((await call("GET", "/admin/work-orders/not-an-id", { token: adminToken })).status, 404);
+  const list = await call("GET", "/admin/work-orders?status=done", { token: adminToken });
+  assert.deepEqual(list.json.data.map((w) => w._id), [id]);
+});
