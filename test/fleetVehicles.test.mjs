@@ -184,3 +184,39 @@ test("owner: maintenance log, owner readings, detail lists the vehicle's booking
   assert.equal(mine.code, "EV-20");
   assert.equal(mine.maintenance[0].cost, undefined);
 });
+
+// ── Task 4: admin overview and dashboard summary ──
+
+test("admin: fleets list and detail, admin only", async () => {
+  assert.equal((await call("GET", "/admin/fleets")).status, 401);
+  assert.equal((await call("GET", `/admin/fleets/${fleet._id}`)).status, 401);
+  assert.equal((await call("GET", "/admin/fleets", { token: ownerToken })).status, 401);
+
+  const rows = (await call("GET", "/admin/fleets", { token: adminToken })).json.data;
+  const row = rows.find((r) => r._id === String(fleet._id));
+  const live = (await list()).length;
+  assert.equal(row.name, "Green Vans");
+  assert.equal(row.ownerName, "Owner");
+  assert.equal(row.vehicleCount, live);
+  assert.equal(typeof row.needsAction, "number");
+  const empty = rows.find((r) => r.name === "Other");
+  assert.equal(empty.vehicleCount, 0);
+  assert.equal(empty.avgHealth, null);
+
+  const d = await call("GET", `/admin/fleets/${fleet._id}`, { token: adminToken });
+  assert.equal(d.status, 200, d.text);
+  assert.equal(d.json.data.fleet.name, "Green Vans");
+  assert.equal(d.json.data.vehicles.length, live);
+  const m = d.json.data.members.find((x) => x.fullName === "Member");
+  assert.equal(m.vehicleCode, "EV-20");
+  assert.equal((await call("GET", "/admin/fleets/not-an-id", { token: adminToken })).status, 404);
+});
+
+test("dashboard keeps its keys and gains a vehicle summary", async () => {
+  const d = await call("GET", "/Fleets/dashboard", { token: ownerToken });
+  assert.equal(d.status, 200, d.text);
+  for (const k of ["fleetName", "inviteCode", "memberCount", "totals", "members", "stationsUsed", "sla"]) assert.ok(k in d.json.data, k);
+  const v = d.json.data.vehicles;
+  assert.equal(v.total, (await list()).length);
+  for (const k of ["charging", "inWorkshop", "lowCharge", "avgHealth"]) assert.ok(k in v, k);
+});

@@ -355,3 +355,79 @@ export const DriverOdometerService = (user_id, body) =>
     if (v.odometerKm !== null && km < v.odometerKm) return `The odometer can't go below ${v.odometerKm} km.`;
     v.odometerKm = km;
   });
+
+// ── Summaries (fleet dashboard and admin) ──
+
+const summarize = (derived) => {
+  const total = derived.length;
+  return {
+    total,
+    charging: derived.filter((v) => v.state === "charging").length,
+    inWorkshop: derived.filter((v) => v.state === "in_workshop").length,
+    lowCharge: derived.filter((v) => v.alerts.some((a) => a.kind === "low_charge")).length,
+    avgHealth: total ? Math.round(derived.reduce((s, v) => s + v.health.score, 0) / total) : null,
+    needsAction: derived.filter((v) => v.health.band === "act" || v.alerts.some((a) => a.severity === "high")).length,
+  };
+};
+
+const fleetVehicles = async (fleetIds) =>
+  deriveMany(await FleetVehicleModel.find({ fleetId: { $in: fleetIds }, archivedAt: null }).sort({ code: 1 }).lean());
+
+// Added to the owner's fleet dashboard as `vehicles`.
+export const vehicleSummary = async (fleetId) => {
+  const { needsAction, ...s } = summarize(await fleetVehicles([fleetId]));
+  return s;
+};
+
+const fleetRows = async (fleets) => {
+  const ids = fleets.map((f) => f._id);
+  const [owners, counts, vehicles] = await Promise.all([
+    UserModel.find({ _id: { $in: fleets.map((f) => f.ownerId) } }).select("fullName email").lean(),
+    UserModel.aggregate([{ $match: { fleetId: { $in: ids } } }, { $group: { _id: "$fleetId", n: { $sum: 1 } } }]),
+    fleetVehicles(ids),
+  ]);
+  const owner = new Map(owners.map((u) => [String(u._id), u]));
+  const members = new Map(counts.map((c) => [String(c._id), c.n]));
+  return fleets.map((f) => {
+    const mine = vehicles.filter((v) => String(v.fleetId) === String(f._id));
+    const s = summarize(mine);
+    const o = owner.get(String(f.ownerId));
+    return {
+      _id: String(f._id),
+      name: f.name,
+      inviteCode: f.inviteCode,
+      createdAt: f.createdAt,
+      ownerName: o?.fullName || o?.email || null,
+      ownerEmail: o?.email || null,
+      memberCount: members.get(String(f._id)) || 0,
+      vehicleCount: s.total,
+      needsAction: s.needsAction,
+      avgHealth: s.avgHealth,
+      _vehicles: mine,
+    };
+  });
+};
+
+export const AdminGetFleetsService = async () => {
+  const fleets = await FleetModel.find().sort({ createdAt: -1 }).lean();
+  const rows = await fleetRows(fleets);
+  return ok(rows.map(({ _vehicles, ...r }) => r), "Fleets.");
+};
+
+export const AdminGetFleetService = async (id) => {
+  if (!mongoose.isValidObjectId(id)) return notFound("Fleet not found.");
+  const fleet = await FleetModel.findById(id).lean();
+  if (!fleet) return notFound("Fleet not found.");
+  const [{ _vehicles, ...row }] = await fleetRows([fleet]);
+  const users = await UserModel.find({ fleetId: fleet._id }).select("fullName email trustTier").lean();
+  const byDriver = new Map(_vehicles.filter((v) => v.driverUserId).map((v) => [String(v.driverUserId), v.code]));
+  const members = users.map((u) => ({
+    _id: String(u._id),
+    fullName: u.fullName,
+    email: u.email,
+    trustTier: u.trustTier,
+    isOwner: String(u._id) === String(fleet.ownerId),
+    vehicleCode: byDriver.get(String(u._id)) || null,
+  }));
+  return ok({ fleet: row, members, vehicles: _vehicles }, "Fleet.");
+};

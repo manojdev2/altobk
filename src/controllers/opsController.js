@@ -13,6 +13,7 @@ import {
   GetWorkOrdersService, GetWorkOrderService, CreateWorkOrderService, UpdateWorkOrderService,
   AddWorkOrderNoteService, DeleteWorkOrderService,
 } from "../services/dispatchService.js";
+import { AdminGetFleetsService, AdminGetFleetService } from "../services/fleetVehicleService.js";
 
 // Services return { status, code?, message, data? }. `code` lets a service
 // ask for 404 instead of the usual 400 on failure; it isn't sent to clients.
@@ -59,6 +60,10 @@ export const AdminCreateWorkOrder = handle((req) => CreateWorkOrderService(req.b
 export const AdminUpdateWorkOrder = handle((req) => UpdateWorkOrderService(req.params.id, req.body, by(req)));
 export const AdminAddWorkOrderNote = handle((req) => AddWorkOrderNoteService(req.params.id, req.body, by(req)));
 export const AdminDeleteWorkOrder = handle((req) => DeleteWorkOrderService(req.params.id));
+
+// Fleets and their vehicles (admin, read-only)
+export const AdminGetFleets = handle(() => AdminGetFleetsService());
+export const AdminGetFleet = handle((req) => AdminGetFleetService(req.params.id));
 
 // Share link (driver) and public status (no auth)
 export const CreateShareLink = handle((req) => CreateShareLinkService(req.headers.user_id, req.params.id));

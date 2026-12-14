@@ -48,6 +48,8 @@ import {
   AdminUpdateWorkOrder,
   AdminAddWorkOrderNote,
   AdminDeleteWorkOrder,
+  AdminGetFleets,
+  AdminGetFleet,
 } from "../controllers/opsController.js";
 
 const router = express.Router();
@@ -98,6 +100,10 @@ router.get   ("/admin/work-orders/:id",      AdminAuth, AdminGetWorkOrder);
 router.put   ("/admin/work-orders/:id",      AdminAuth, AdminUpdateWorkOrder);   // body.restoreCharger puts the charger back online on done
 router.post  ("/admin/work-orders/:id/notes", AdminAuth, AdminAddWorkOrderNote);
 router.delete("/admin/work-orders/:id",      AdminAuth, AdminDeleteWorkOrder);
+
+// Fleets: read-only overview of fleets and their vehicles
+router.get   ("/admin/fleets",               AdminAuth, AdminGetFleets);
+router.get   ("/admin/fleets/:id",           AdminAuth, AdminGetFleet);
 
 // Users
 router.get   ("/admin/users",     AdminAuth, AdminGetUsers);

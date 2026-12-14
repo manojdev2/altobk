@@ -10,6 +10,7 @@ import AppSettingsModel from "../models/AppSettingsModel.js";
 import { askGemini } from "../utils/geminiHelper.js";
 import { rankStationsByScore } from "../utils/stationScore.js";
 import { generateNext7Dates } from "../utils/stationHelpers.js";
+import { vehicleSummary } from "./fleetVehicleService.js";
 
 const generateInviteCode = () => crypto.randomBytes(3).toString("hex").toUpperCase(); // e.g. "A1B2C3"
 
@@ -181,6 +182,7 @@ const getOwnedFleetDashboardData = async (user_id) => {
         guaranteeThreshold: SLA_GUARANTEE_THRESHOLD,
         meetsGuarantee: slaPercent === null ? null : slaPercent >= SLA_GUARANTEE_THRESHOLD,
       },
+      vehicles: await vehicleSummary(fleet._id),
     },
   };
 };
