@@ -65,7 +65,11 @@ import {
   GetAppSettings,
 } from "../controllers/usercontroller.js";
 import { AuthVerification } from "../middlewares/authverification.js";
-import { ListFleetVehicles, CreateFleetVehicle, UpdateFleetVehicle, ArchiveFleetVehicle } from "../controllers/fleetVehicleController.js";
+import {
+  ListFleetVehicles, CreateFleetVehicle, UpdateFleetVehicle, ArchiveFleetVehicle, GetFleetVehicle, AddFleetVehicleMaintenance,
+  AddFleetVehicleDefect, ResolveFleetVehicleDefect, OwnerFleetVehicleCharge,
+  GetMyFleetVehicle, MyFleetVehicleCharge, MyFleetVehicleDefect, MyFleetVehicleOdometer,
+} from "../controllers/fleetVehicleController.js";
 
 const router = express.Router();
 
@@ -138,6 +142,15 @@ router.get("/Fleets/vehicles", AuthVerification, ListFleetVehicles);
 router.post("/Fleets/vehicles", AuthVerification, CreateFleetVehicle);
 router.put("/Fleets/vehicles/:id", AuthVerification, UpdateFleetVehicle);
 router.delete("/Fleets/vehicles/:id", AuthVerification, ArchiveFleetVehicle);
+router.get("/Fleets/vehicles/:id", AuthVerification, GetFleetVehicle);
+router.post("/Fleets/vehicles/:id/maintenance", AuthVerification, AddFleetVehicleMaintenance);
+router.post("/Fleets/vehicles/:id/defects", AuthVerification, AddFleetVehicleDefect);
+router.put("/Fleets/vehicles/:id/defects/:defectId", AuthVerification, ResolveFleetVehicleDefect);
+router.post("/Fleets/vehicles/:id/charge", AuthVerification, OwnerFleetVehicleCharge);
+router.get("/Fleets/my-vehicle", AuthVerification, GetMyFleetVehicle);
+router.post("/Fleets/my-vehicle/charge", AuthVerification, MyFleetVehicleCharge);
+router.post("/Fleets/my-vehicle/defects", AuthVerification, MyFleetVehicleDefect);
+router.post("/Fleets/my-vehicle/odometer", AuthVerification, MyFleetVehicleOdometer);
 router.get("/StationDetail/:id", AuthVerification, GetStationDetail);
 router.get("/StationDetails/:id", AuthVerification, GetStationDetail);  // alias (Flutter uses plural)
 router.get("/Stations/:id/slots", AuthVerification, GetAvailableSlots); // date-wise slot availability

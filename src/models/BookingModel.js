@@ -22,6 +22,8 @@ const BookingSchema = new mongoose.Schema(
     vehiclePlate:     { type: String, default: "" },   // "CR-12-AF_3456"
     vehicleImage:     { type: String, default: "" },
     vehicleBrandImage:{ type: String, default: "" },
+    // Fleet van this booking was made with (only when the driver has one assigned).
+    fleetVehicleId:   { type: mongoose.Schema.Types.ObjectId, ref: "FleetVehicle", default: undefined },
 
     // ── Charger details ──
     connectorType:    { type: String, default: "Type A" },   // "Type A"

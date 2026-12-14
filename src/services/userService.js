@@ -1,3 +1,4 @@
+import { assignedVehicleId } from "./fleetVehicleService.js";
 import crypto from "crypto";
 import UserModel from "../models/UserModel.js";
 import ProfileModel from "../models/profilemodel.js";
@@ -1343,6 +1344,8 @@ export const CreateBookingService = async (user_id, body) => {
 
     // ── Fetch user's active vehicle ────────────────────────────────────
     const activeVehicle = await VehicleModel.findOne({ userId: user_id, isActive: true });
+    // Fleet drivers book with the van they are assigned; everyone else as before.
+    const fleetVehicleId = await assignedVehicleId(user_id).catch(() => null);
 
     // ── Calculate charging duration from slot times ─────────────────
     const parseTime = (t) => {
@@ -1378,6 +1381,7 @@ export const CreateBookingService = async (user_id, body) => {
       vehiclePlate:     activeVehicle?.model || "",
       vehicleImage:     activeVehicle?.image || "",
       vehicleBrandImage:activeVehicle?.brandImage || "",
+      ...(fleetVehicleId ? { fleetVehicleId } : {}),
       connectorType:    connectorType    || "Type A",
       energyKwh:        energyKwh        || "110 kw/h",
       chargingSlot:     chargingSlot     || "Slot A",

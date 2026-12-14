@@ -109,3 +109,78 @@ test("roster: add, validate, assign drivers, archive", async () => {
   assert.ok(!(await list()).some((x) => x._id === id2));
   assert.equal((await call("POST", "/Fleets/vehicles", { token: ownerToken, body: { code: "EV-02" } })).status, 200);
 });
+
+// ── Task 3: detail, log entries, driver ──
+
+test("driver: sees only their vehicle, reports charge (0 is real), defects and odometer", async () => {
+  const [solo, soloToken] = await user("Solo");
+  await User.updateOne({ _id: solo._id }, { fleetId: fleet._id });
+  assert.equal((await call("GET", "/Fleets/my-vehicle", { token: soloToken })).json.data, null);
+  assert.equal((await call("POST", "/Fleets/my-vehicle/charge", { token: soloToken, body: { percent: 50 } })).status, 400);
+
+  const v = (await call("POST", "/Fleets/vehicles", { token: ownerToken, body: { code: "EV-10", driverUserId: String(solo._id), odometerKm: 1000 } })).json.data;
+  const mine = await call("GET", "/Fleets/my-vehicle", { token: soloToken });
+  assert.equal(mine.json.data.code, "EV-10");
+
+  const c = await call("POST", "/Fleets/my-vehicle/charge", { token: soloToken, body: { percent: 0 } });
+  assert.equal(c.status, 200, c.text);
+  assert.equal(c.json.data.charge.percent, 0);
+  assert.equal(c.json.data.charge.source, "driver");
+  assert.equal(c.json.data.alerts[0].kind, "low_charge");
+  assert.equal((await call("POST", "/Fleets/my-vehicle/charge", { token: soloToken, body: { percent: 101 } })).status, 400);
+  assert.equal((await call("POST", "/Fleets/my-vehicle/charge", { token: soloToken, body: { percent: -1 } })).status, 400);
+  assert.equal((await call("POST", "/Fleets/my-vehicle/charge", { token: soloToken, body: { percent: 50.5 } })).status, 400);
+
+  assert.equal((await call("POST", "/Fleets/my-vehicle/odometer", { token: soloToken, body: { km: 900 } })).status, 400);
+  assert.equal((await call("POST", "/Fleets/my-vehicle/odometer", { token: soloToken, body: { km: 1200 } })).json.data.odometerKm, 1200);
+
+  const d = await call("POST", "/Fleets/my-vehicle/defects", { token: soloToken, body: { part: "Brakes", note: "Squeal", severity: "high" } });
+  assert.equal(d.status, 200, d.text);
+  const detail = (await call("GET", `/Fleets/vehicles/${v._id}`, { token: ownerToken })).json.data;
+  assert.equal(detail.health.score, 70);
+  assert.ok(detail.alerts.some((a) => a.kind === "defect"));
+  assert.equal(String(detail.defects[0].reportedBy), String(solo._id));
+
+  const defectId = detail.defects[0]._id;
+  const r = await call("PUT", `/Fleets/vehicles/${v._id}/defects/${defectId}`, { token: ownerToken, body: { resolved: true } });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.data.health.score, 100);
+  assert.equal((await call("PUT", `/Fleets/vehicles/${v._id}/defects/nope`, { token: ownerToken, body: { resolved: true } })).status, 404);
+
+  // Members can't open the owner's detail view.
+  assert.equal((await call("GET", `/Fleets/vehicles/${v._id}`, { token: soloToken })).status, 400);
+});
+
+test("owner: maintenance log, owner readings, detail lists the vehicle's bookings and drivers", async () => {
+  const v = (await call("POST", "/Fleets/vehicles", { token: ownerToken, body: { code: "EV-20" } })).json.data;
+  const m = await call("POST", `/Fleets/vehicles/${v._id}/maintenance`, { token: ownerToken, body: { kind: "tyres", note: "Rotated", cost: 1200, odometerKm: 5000 } });
+  assert.equal(m.status, 200, m.text);
+  assert.equal(m.json.data.maintenance[0].kind, "tyres");
+  assert.equal((await call("POST", `/Fleets/vehicles/${v._id}/maintenance`, { token: ownerToken, body: { kind: "paint" } })).status, 400);
+  const o = await call("POST", `/Fleets/vehicles/${v._id}/charge`, { token: ownerToken, body: { percent: 80 } });
+  assert.equal(o.json.data.charge.source, "owner");
+
+  // Member drives EV-20 and books: the booking is tagged with the vehicle.
+  await call("PUT", `/Fleets/vehicles/${v._id}`, { token: ownerToken, body: { driverUserId: String(member._id) } });
+  const station = await Station.create({ name: "Depot Hub", latitude: 23.8, longitude: 90.4, pricePerHourValue: 20, slots: [{ startTime: "10:00 AM", endTime: "11:00 AM" }] });
+  const b = await call("POST", "/Bookings", { token: memberToken, body: { stationId: String(station._id), date: "20 Dec, Sun", slotStart: "10:00 AM", slotEnd: "11:00 AM" } });
+  assert.ok([200, 201].includes(b.status), b.text);
+  const tagged = await Booking.findOne({ userId: member._id }).lean();
+  assert.equal(String(tagged.fleetVehicleId), String(v._id));
+
+  // A driver with no vehicle books exactly as before.
+  await call("POST", "/Bookings", { token: outsiderToken, body: { stationId: String(station._id), date: "21 Dec, Mon", slotStart: "10:00 AM", slotEnd: "11:00 AM" } });
+  const plain = await Booking.findOne({ userId: outsider._id }).lean();
+  assert.ok(plain, "outsider booking saved");
+  assert.equal(plain.fleetVehicleId, undefined);
+
+  const detail = (await call("GET", `/Fleets/vehicles/${v._id}`, { token: ownerToken })).json.data;
+  assert.equal(detail.bookings.length, 1);
+  assert.equal(detail.bookings[0].stationName, "Depot Hub");
+  assert.equal(detail.drivers[0].name, "Member");
+
+  // The driver's view hides costs.
+  const mine = (await call("GET", "/Fleets/my-vehicle", { token: memberToken })).json.data;
+  assert.equal(mine.code, "EV-20");
+  assert.equal(mine.maintenance[0].cost, undefined);
+});
