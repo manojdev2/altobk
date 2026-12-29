@@ -18,6 +18,7 @@ const { default: mongoose } = await import("mongoose");
 const M = async (n) => (await import(`../src/models/${n}.js`)).default;
 const Admin = await M("AdminModel"), User = await M("UserModel"), Fleet = await M("FleetModel");
 const Station = await M("NearestStationModel"), Booking = await M("BookingModel");
+const { generateSlotsArray } = await import("../src/utils/stationHelpers.js");
 const { EncodeToken } = await import("../src/utils/tokenHelper.js");
 
 let server, base, adminToken;
@@ -194,7 +195,7 @@ test("owner: maintenance log, owner readings, detail lists the vehicle's booking
 
 test("depot plan bookings carry the driver's vehicle", async () => {
   const v = (await call("POST", "/Fleets/vehicles", { token: ownerToken, body: { code: "EV-30", driverUserId: String(member._id) } })).json.data;
-  const station = await Station.create({ name: "Night Depot", latitude: 23.8, longitude: 90.4, pricePerHourValue: 20, slots: [] });
+  const station = await Station.create({ name: "Night Depot", latitude: 23.8, longitude: 90.4, pricePerHourValue: 20, taxPercent: 10, slots: [{ startTime: "11:00 PM", endTime: "11:30 PM" }] });
   const r = await call("POST", "/Fleets/depot-schedule/approve", { token: ownerToken, body: { assigned: [{
     userId: String(member._id), stationId: String(station._id), date: "22 Dec, Tue",
     slots: [{ startTime: "11:00 PM", endTime: "11:30 PM" }], amountEstimation: 100, tax: 5,
@@ -204,9 +205,60 @@ test("depot plan bookings carry the driver's vehicle", async () => {
   const booking = await Booking.findOne({ userId: member._id, stationName: "Night Depot" }).lean();
   assert.ok(booking, "depot booking saved");
   assert.equal(String(booking.fleetVehicleId), String(v._id));
+  assert.equal(booking.totalAmount, 11, "priced from the station, not from what the browser sent");
+
+  // The same plan again: that slot is gone now, so it isn't booked twice.
+  const again = await call("POST", "/Fleets/depot-schedule/approve", { token: ownerToken, body: { assigned: [{
+    userId: String(member._id), stationId: String(station._id), date: "22 Dec, Tue", slots: [{ startTime: "11:00 PM", endTime: "11:30 PM" }],
+  }] } });
+  assert.equal(again.json.data.scheduled.length, 0);
+  assert.match(again.json.data.unscheduled[0].reason, /booked that time/);
+  assert.equal(await Booking.countDocuments({ stationName: "Night Depot" }), 1);
   // Hand the member back to EV-20 for the tests that follow.
   const ev20 = (await list()).find((x) => x.code === "EV-20");
   await call("PUT", `/Fleets/vehicles/${ev20._id}`, { token: ownerToken, body: { driverUserId: String(member._id) } });
+});
+
+test("charging plan: owner only, uses the van's own reading, skips closed stations and existing bookings", async () => {
+  await Station.deleteMany({});
+  const allDay = generateSlotsArray(0, 23, 30);
+  await Station.create({ name: "Shut", latitude: 23.8, longitude: 90.4, pricePerHourValue: 1, status: "Unavailable", slots: allDay });
+  await Station.create({ name: "Open", latitude: 23.8, longitude: 90.4, pricePerHourValue: 100, slots: allDay });
+  const ev20 = (await list()).find((x) => x.code === "EV-20");
+  await call("PUT", `/Fleets/vehicles/${ev20._id}`, { token: ownerToken, body: { status: "active", driverUserId: String(member._id) } });
+  await call("POST", `/Fleets/vehicles/${ev20._id}/charge`, { token: ownerToken, body: { percent: 35 } });
+  assert.equal((await call("POST", "/Fleets/depot-schedule/recommend", { token: memberToken, body: {} })).status, 400);
+
+  const body = { currentBatteryPercent: 20, targetBatteryPercent: 80, memberUserIds: [String(owner._id), String(member._id)] };
+  const plan = (await call("POST", "/Fleets/depot-schedule/recommend", { token: ownerToken, body })).json.data;
+  assert.equal(plan.optimizer.engine, "cp-sat");
+  assert.equal(plan.optimizer.proven, true);
+  assert.equal(plan.assigned.length, 1);
+  const [a] = plan.assigned;
+  assert.equal(a.userId, String(member._id));
+  assert.equal(a.stationName, "Open");
+  assert.equal(a.achievedPercent, 80);
+  assert.match(plan.unassigned.find((u) => u.userId === String(owner._id)).reason, /No vehicle on file/);
+
+  const done = await call("POST", "/Fleets/depot-schedule/approve", { token: ownerToken, body: { assigned: plan.assigned } });
+  assert.equal(done.json.data.scheduled.length, 1);
+  assert.equal(await Booking.countDocuments({ stationName: "Open", date: a.date }), a.slots.length);
+
+  const next = (await call("POST", "/Fleets/depot-schedule/recommend", { token: ownerToken, body })).json.data;
+  assert.equal(next.assigned.length, 0);
+  assert.match(next.unassigned.find((u) => u.userId === String(member._id)).reason, /Already has a charge booked/);
+});
+
+test("technician day plan: admin only, checks the hours, saves nothing", async () => {
+  const hours = { from: new Date(Date.now() + 3600e3).toISOString(), to: new Date(Date.now() + 9 * 3600e3).toISOString() };
+  assert.equal((await call("POST", "/admin/work-orders/plan", { token: ownerToken, body: hours })).status, 401);
+  assert.equal((await call("POST", "/admin/work-orders/plan", { token: adminToken, body: {} })).status, 400);
+  const tech = (await call("POST", "/admin/technicians", { token: adminToken, body: { name: "Kabir" } })).json.data;
+  const job = (await call("POST", "/admin/work-orders", { token: adminToken, body: { title: "Fix screen" } })).json.data;
+  const r = await call("POST", "/admin/work-orders/plan", { token: adminToken, body: hours });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(r.json.data.jobs.map((j) => [j.orderId, j.techId]), [[job._id, tech._id]]);
+  assert.equal((await call("GET", `/admin/work-orders/${job._id}`, { token: adminToken })).json.data.technicianId, null);
 });
 
 // ── Task 4: admin overview and dashboard summary ──

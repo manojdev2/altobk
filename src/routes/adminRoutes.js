@@ -43,6 +43,7 @@ import {
   AdminUpdateTechnician,
   AdminDeleteTechnician,
   AdminGetWorkOrders,
+  AdminPlanWorkOrders,
   AdminGetWorkOrder,
   AdminCreateWorkOrder,
   AdminUpdateWorkOrder,
@@ -96,6 +97,7 @@ router.put   ("/admin/technicians/:id",      AdminAuth, AdminUpdateTechnician);
 router.delete("/admin/technicians/:id",      AdminAuth, AdminDeleteTechnician);
 router.get   ("/admin/work-orders",          AdminAuth, AdminGetWorkOrders);     // ?status= &technicianId= &stationId=
 router.post  ("/admin/work-orders",          AdminAuth, AdminCreateWorkOrder);
+router.post  ("/admin/work-orders/plan",     AdminAuth, AdminPlanWorkOrders);    // body: { from, to } working hours of one day; saves nothing
 router.get   ("/admin/work-orders/:id",      AdminAuth, AdminGetWorkOrder);
 router.put   ("/admin/work-orders/:id",      AdminAuth, AdminUpdateWorkOrder);   // body.restoreCharger puts the charger back online on done
 router.post  ("/admin/work-orders/:id/notes", AdminAuth, AdminAddWorkOrderNote);

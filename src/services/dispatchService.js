@@ -3,6 +3,7 @@ import TechnicianModel from "../models/TechnicianModel.js";
 import WorkOrderModel, { WORK_ORDER_PRIORITIES, WORK_ORDER_STATUSES, WORK_ORDER_TYPES } from "../models/WorkOrderModel.js";
 import NearestStationModel from "../models/NearestStationModel.js";
 import ChargerModel from "../models/ChargerModel.js";
+import { planJobs } from "../utils/jobPlan.js";
 
 // Same result envelope as the other ops services: { status, code?, message, data? }.
 const ok = (data, message = "OK") => ({ status: "Success", message, data });
@@ -161,6 +162,21 @@ export const GetWorkOrdersService = async (query = {}) => {
   if (query.stationId && mongoose.isValidObjectId(query.stationId)) filter.stationId = query.stationId;
   const list = await WorkOrderModel.find(filter).sort({ createdAt: -1 }).limit(500).lean();
   return ok(list);
+};
+
+/**
+ * Suggests a technician and start time for every waiting job on one day. The
+ * browser sends the working hours, as it knows the dispatcher's time zone.
+ * Nothing is saved here; the page saves each job it accepts.
+ */
+export const PlanWorkOrdersService = async (body = {}) => {
+  const from = Date.parse(body.from), to = Date.parse(body.to);
+  if (!(to > from) || to - from > 24 * 3600e3) return bad("from and to must be times on one day.");
+  const [orders, techs] = await Promise.all([
+    WorkOrderModel.find({ status: { $nin: ["done", "cancelled"] } }).select("-activity -checklist").lean(),
+    TechnicianModel.find({ active: true }).lean(),
+  ]);
+  return ok(await planJobs({ orders, techs, from: Math.max(from, Date.now()), to }));
 };
 
 export const GetWorkOrderService = async (id) => {

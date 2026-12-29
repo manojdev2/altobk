@@ -11,7 +11,7 @@ import { CreateShareLinkService, GetPublicSessionService } from "../services/sha
 import {
   GetTechniciansService, CreateTechnicianService, UpdateTechnicianService, DeleteTechnicianService,
   GetWorkOrdersService, GetWorkOrderService, CreateWorkOrderService, UpdateWorkOrderService,
-  AddWorkOrderNoteService, DeleteWorkOrderService,
+  AddWorkOrderNoteService, DeleteWorkOrderService, PlanWorkOrdersService,
 } from "../services/dispatchService.js";
 import { AdminGetFleetsService, AdminGetFleetService } from "../services/fleetVehicleService.js";
 
@@ -55,6 +55,7 @@ export const AdminCreateTechnician = handle((req) => CreateTechnicianService(req
 export const AdminUpdateTechnician = handle((req) => UpdateTechnicianService(req.params.id, req.body));
 export const AdminDeleteTechnician = handle((req) => DeleteTechnicianService(req.params.id));
 export const AdminGetWorkOrders = handle((req) => GetWorkOrdersService(req.query));
+export const AdminPlanWorkOrders = handle((req) => PlanWorkOrdersService(req.body));
 export const AdminGetWorkOrder = handle((req) => GetWorkOrderService(req.params.id));
 export const AdminCreateWorkOrder = handle((req) => CreateWorkOrderService(req.body, by(req)));
 export const AdminUpdateWorkOrder = handle((req) => UpdateWorkOrderService(req.params.id, req.body, by(req)));

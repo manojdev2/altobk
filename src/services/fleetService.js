@@ -8,8 +8,11 @@ import { liveChargingState } from "../utils/chargingSimulation.js";
 import VehicleModel from "../models/VehicleModel.js";
 import AppSettingsModel from "../models/AppSettingsModel.js";
 import { askGemini } from "../utils/geminiHelper.js";
-import { rankStationsByScore } from "../utils/stationScore.js";
-import { generateNext7Dates } from "../utils/stationHelpers.js";
+import { planCharging, plug, DEFAULT_BATTERY_KWH } from "../utils/chargePlan.js";
+import { chargeView } from "../utils/fleetVehicleState.js";
+import FleetVehicleModel from "../models/FleetVehicleModel.js";
+import ChargerModel from "../models/ChargerModel.js";
+import { REPORT_TIMEZONE, localDay } from "./reportService.js";
 import { vehicleSummary, assignedVehicleId } from "./fleetVehicleService.js";
 
 const generateInviteCode = () => crypto.randomBytes(3).toString("hex").toUpperCase(); // e.g. "A1B2C3"
@@ -233,105 +236,131 @@ Question: ${question.trim()}`;
   }
 };
 
-// Matches the kWh/min charge rate assumed elsewhere in session simulation
-// (see StopChargingService) — kept consistent so estimates agree app-wide.
-const CHARGE_RATE_KWH_PER_MIN = 0.67;
-const DEFAULT_BATTERY_CAPACITY_KWH = 40; // fallback when a driver has no vehicle on file
+// Dates and times below are in the business time zone, not the server's.
+const dayLabel = (offset, now = new Date()) => {
+  const [y, m, d] = localDay(now).split("-").map(Number);
+  const day = new Date(Date.UTC(y, m - 1, d + offset));
+  const part = (o) => day.toLocaleDateString("en-US", { timeZone: "UTC", ...o });
+  return `${part({ day: "2-digit" })} ${part({ month: "short" })}, ${part({ weekday: "short" })}`; // "06 Jan, Tue", as in availableDates
+};
+const minutesNow = (now = new Date()) => {
+  const [h, m] = now.toLocaleTimeString("en-GB", { timeZone: REPORT_TIMEZONE, hour: "2-digit", minute: "2-digit" }).split(":").map(Number);
+  return h * 60 + m;
+};
 
-// ── Shared: figure out which member gets which slot(s), sized to how long
-// their vehicle actually needs to charge from currentBatteryPercent to
-// targetBatteryPercent — not just "the next free slot". Pure computation,
-// creates NO bookings. This is the "plan" the owner reviews before approving.
-const computeDepotAssignmentPlan = async ({
-  station,
-  date,
-  windowStart,
-  windowEnd,
-  members,
-  currentBatteryPercent = 20,
-  targetBatteryPercent = 100,
-}) => {
-  const windowStartMin = parseTimeToMinutes(windowStart);
-  const windowEndMin = parseTimeToMinutes(windowEnd);
+const DAY_MIN = 1440;
 
-  const candidateSlots = station.slots
-    .filter((s) => isInWindow(parseTimeToMinutes(s.startTime), windowStartMin, windowEndMin))
-    .sort((a, b) => parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime));
-  if (candidateSlots.length === 0) {
-    return { error: "No station slots fall within that time window." };
-  }
+/** Who needs charge, how much, and from where. Uses the assigned van's own reading when it's fresh. */
+const loadVehicles = async (members, ownerId, currentPercent, targetPercent, dates, nowMin) => {
+  const ids = members.map((m) => m._id);
+  const [vans, personal, bookings] = await Promise.all([
+    FleetVehicleModel.find({ driverUserId: { $in: ids }, archivedAt: null }).lean(),
+    VehicleModel.find({ userId: { $in: ids }, isActive: true }).lean(),
+    BookingModel.find({ userId: { $in: ids }, date: { $in: dates.map((d) => d.label) }, status: "Upcoming" }).select("userId date slotEnd").lean(),
+  ]);
+  const depots = await NearestStationModel.find({ _id: { $in: vans.map((v) => v.depotStationId).filter(Boolean) } }).select("latitude longitude").lean();
+  const depotById = new Map(depots.map((d) => [String(d._id), d]));
+  const now = new Date();
 
-  // Slots already booked for this station/date, regardless of window.
-  const existingBookings = await BookingModel.find({ stationId: station._id, date, status: { $ne: "Cancelled" } }).select("slotStart slotEnd");
-  const bookedKeys = new Set(existingBookings.map((b) => `${b.slotStart}__${b.slotEnd}`));
-  let availableSlots = candidateSlots.filter((s) => !bookedKeys.has(`${s.startTime}__${s.endTime}`));
+  return members.map((m) => {
+    const mine = (x) => String(x) === String(m._id);
+    const van = vans.find((v) => mine(v.driverUserId));
+    const car = van ? null : personal.find((v) => mine(v.userId));
+    const reading = van && chargeView(van, now);
+    const depot = van?.depotStationId && depotById.get(String(van.depotStationId));
+    const fresh = Boolean(reading && !reading.stale);
+    let skip = null;
+    if (van && van.status !== "active") skip = van.status === "in_workshop" ? "Vehicle is in the workshop." : "Vehicle is off the road.";
+    else if (bookings.some((b) => mine(b.userId) && b.slotEnd && dates.find((d) => d.label === b.date).base + parseTimeToMinutes(b.slotEnd) > nowMin)) skip = "Already has a charge booked.";
+    // An owner who only manages the fleet has nothing to charge.
+    else if (!van && !car && mine(ownerId)) skip = "No vehicle on file.";
+    return {
+      id: String(m._id), member: m, skip,
+      percent: fresh ? reading.percent : currentPercent,
+      chargeSource: fresh ? "reading" : "assumed",
+      target: targetPercent,
+      batteryKwh: van?.batteryKwh || car?.batteryCapacityKwh || DEFAULT_BATTERY_KWH,
+      connector: plug(van?.connectorType || car?.connectorType),
+      connectorType: van?.connectorType || car?.connectorType || "Type A",
+      lat: depot?.latitude, lng: depot?.longitude,
+      vehicleName: van ? [van.make, van.model].filter(Boolean).join(" ") || van.code : car?.name || "",
+      vehiclePlate: van ? van.plate || van.code : car?.model || "",
+      vehicleImage: car?.image || "",
+    };
+  });
+};
 
-  const assigned = [];
-  const unassigned = [];
-  const percentNeeded = Math.max(0, targetBatteryPercent - currentBatteryPercent);
+/** Each station with the slots nobody has booked on the given dates. `keep` narrows them further. */
+const loadStations = async (stations, dates, keep = () => true) => {
+  const ids = stations.map((s) => s._id);
+  const [bookings, chargers] = await Promise.all([
+    BookingModel.find({ stationId: { $in: ids }, date: { $in: dates.map((d) => d.label) }, status: { $ne: "Cancelled" } }).select("stationId date slotStart slotEnd").lean(),
+    ChargerModel.find({ stationId: { $in: ids } }).lean(),
+  ]);
+  const booked = new Set(bookings.map((b) => `${b.stationId}|${b.date}|${b.slotStart}__${b.slotEnd}`));
 
-  for (const member of members) {
-    if (availableSlots.length === 0) {
-      unassigned.push({ userId: member._id, fullName: member.fullName, email: member.email, reason: "No available slot left in window." });
-      continue;
-    }
-
-    const activeVehicle = await VehicleModel.findOne({ userId: member._id, isActive: true });
-    const batteryCapacityKwh = activeVehicle?.batteryCapacityKwh || DEFAULT_BATTERY_CAPACITY_KWH;
-    const neededKwh = (batteryCapacityKwh * percentNeeded) / 100;
-    const neededMinutes = Math.max(30, Math.ceil(neededKwh / CHARGE_RATE_KWH_PER_MIN));
-
-    // Greedily take consecutive, genuinely back-to-back slots (from the front
-    // of the sorted pool) until we've covered the needed charging time.
-    const block = [availableSlots[0]];
-    let blockMinutes = parseTimeToMinutes(availableSlots[0].endTime) - parseTimeToMinutes(availableSlots[0].startTime);
-    let i = 1;
-    while (blockMinutes < neededMinutes && i < availableSlots.length) {
-      const prevEnd = parseTimeToMinutes(block[block.length - 1].endTime);
-      const nextStart = parseTimeToMinutes(availableSlots[i].startTime);
-      if (nextStart !== prevEnd) break; // gap — can't extend contiguously
-      block.push(availableSlots[i]);
-      blockMinutes += parseTimeToMinutes(availableSlots[i].endTime) - nextStart;
-      i++;
-    }
-    availableSlots = availableSlots.slice(block.length); // consume used slots
-
-    const achievedPercent = Math.min(
-      targetBatteryPercent,
-      Math.round(currentBatteryPercent + ((blockMinutes * CHARGE_RATE_KWH_PER_MIN) / batteryCapacityKwh) * 100)
+  return stations.map((doc) => {
+    const s = doc.toObject();
+    const posts = chargers.filter((c) => String(c.stationId) === String(s._id));
+    const working = posts.filter((c) => c.status === "online").flatMap((c) => c.connectors.filter((k) => k.status === "available").map((k) => plug(k.type)));
+    const slots = dates.flatMap(({ label, base }) =>
+      (s.slots || [])
+        .filter((x) => !booked.has(`${s._id}|${label}|${x.startTime}__${x.endTime}`))
+        .map((x) => ({ key: `${label}|${x.startTime}`, date: label, startTime: x.startTime, endTime: x.endTime, start: base + parseTimeToMinutes(x.startTime), end: base + (parseTimeToMinutes(x.endTime) || DAY_MIN) }))
+        .filter(keep)
+        .sort((a, b) => a.start - b.start)
     );
+    return {
+      id: String(s._id), station: s, slots,
+      lat: s.latitude, lng: s.longitude,
+      pricePerHour: s.pricePerHourValue || 0, taxPercent: s.taxPercent || 0,
+      connectors: posts.length ? working : null, // null: chargers not recorded, so the plug isn't checked
+    };
+  });
+};
 
-    const pricePerHour = station.pricePerHourValue || 0;
-    const estAmt = parseFloat(((pricePerHour * blockMinutes) / 60).toFixed(2));
-    const taxAmt = parseFloat(((estAmt * (station.taxPercent || 0)) / 100).toFixed(2));
+const round2 = (n) => parseFloat(n.toFixed(2));
 
-    assigned.push({
-      userId: member._id,
-      fullName: member.fullName,
-      email: member.email,
-      vehicleName: activeVehicle?.name || "",
-      vehiclePlate: activeVehicle?.model || "",
-      vehicleImage: activeVehicle?.image || "",
-      connectorType: activeVehicle?.connectorType || "Type A",
-      slots: block.map((s) => ({ startTime: s.startTime, endTime: s.endTime })),
-      slotStart: block[0].startTime,
-      slotEnd: block[block.length - 1].endTime,
-      durationMin: blockMinutes,
-      currentBatteryPercent,
-      achievedPercent,
-      amountEstimation: estAmt,
-      tax: taxAmt,
-      totalAmount: parseFloat((estAmt + taxAmt).toFixed(2)),
-      stationId: station._id,
-      stationName: station.name,
-      stationLat: station.latitude,
-      stationLng: station.longitude,
-      matchScore: null,
-      date,
-    });
-  }
+/** Runs the solver and shapes its answer for the app. Creates no bookings. */
+const buildPlan = async ({ vehicles, stations, now }) => {
+  const plan = await planCharging({ vehicles: vehicles.filter((v) => !v.skip), stations, now });
+  const who = (v) => ({ userId: v.member._id, fullName: v.member.fullName, email: v.member.email });
+  return {
+    assigned: plan.assigned.map((a) => ({
+      ...who(a.vehicle),
+      vehicleName: a.vehicle.vehicleName,
+      vehiclePlate: a.vehicle.vehiclePlate,
+      vehicleImage: a.vehicle.vehicleImage,
+      connectorType: a.vehicle.connectorType,
+      slots: a.slots.map((s) => ({ startTime: s.startTime, endTime: s.endTime })),
+      slotStart: a.slots[0].startTime,
+      slotEnd: a.slots.at(-1).endTime,
+      durationMin: a.minutes,
+      currentBatteryPercent: a.vehicle.percent,
+      chargeSource: a.vehicle.chargeSource,
+      achievedPercent: a.reached,
+      distanceKm: a.km === null ? null : Math.round(a.km * 10) / 10,
+      amountEstimation: round2(a.amount),
+      tax: round2(a.tax),
+      totalAmount: round2(a.amount + a.tax),
+      stationId: a.station.station._id,
+      stationName: a.station.station.name,
+      stationLat: a.station.lat,
+      stationLng: a.station.lng,
+      matchScore: a.score,
+      date: a.slots[0].date,
+    })),
+    unassigned: [
+      ...plan.unassigned.map((u) => ({ ...who(u.vehicle), reason: u.reason })),
+      ...vehicles.filter((v) => v.skip).map((v) => ({ ...who(v), reason: v.skip })),
+    ],
+    optimizer: plan.optimizer,
+  };
+};
 
-  return { assigned, unassigned };
+const percentOr = (value, fallback) => {
+  const n = Number(value);
+  return value == null || value === "" || !Number.isFinite(n) ? fallback : Math.min(100, Math.max(0, n));
 };
 
 // ── Shared: turn an approved plan into real bookings — one booking per
@@ -347,17 +376,28 @@ const commitDepotAssignmentPlan = async (assigned) => {
     return stationCache.get(key);
   };
 
-  const created = [];
+  const created = [], skipped = [];
   for (const a of assigned) {
     const station = await getStation(a.stationId);
-    if (!station) continue;
+    const skip = (reason) => skipped.push({ userId: a.userId, fullName: a.fullName, email: a.email, reason });
+    if (!station || station.status === "Unavailable") { skip("The station is no longer available."); continue; }
 
-    const perSlotAmount = parseFloat((a.amountEstimation / a.slots.length).toFixed(2));
-    const perSlotTax = parseFloat((a.tax / a.slots.length).toFixed(2));
+    // The plan comes back from the browser and may be old, so check it again.
+    const offered = new Set(station.slots.map((s) => `${s.startTime}__${s.endTime}`));
+    if (!a.date || !a.slots?.length || !a.slots.every((s) => offered.has(`${s.startTime}__${s.endTime}`))) { skip("Those times aren't offered by the station."); continue; }
+    const taken = await BookingModel.exists({
+      stationId: station._id, date: a.date, status: { $ne: "Cancelled" },
+      $or: a.slots.map((s) => ({ slotStart: s.startTime, slotEnd: s.endTime })),
+    });
+    if (taken) { skip("Someone booked that time after this plan was made. Plan again."); continue; }
+
+    const priceOf = (s) => ((station.pricePerHourValue || 0) * ((parseTimeToMinutes(s.endTime) || DAY_MIN) - parseTimeToMinutes(s.startTime))) / 60;
     const bookingIds = [];
     const fleetVehicleId = await assignedVehicleId(a.userId).catch(() => null);
 
     for (const slot of a.slots) {
+      const perSlotAmount = round2(priceOf(slot));
+      const perSlotTax = round2((perSlotAmount * (station.taxPercent || 0)) / 100);
       const booking = await BookingModel.create({
         ...(fleetVehicleId ? { fleetVehicleId } : {}),
         userId: a.userId,
@@ -379,7 +419,7 @@ const commitDepotAssignmentPlan = async (assigned) => {
         chargingDuration: "30 minutes",
         amountEstimation: perSlotAmount,
         tax: perSlotTax,
-        totalAmount: perSlotAmount + perSlotTax,
+        totalAmount: round2(perSlotAmount + perSlotTax),
         isPaid: false,
         status: "Upcoming",
       });
@@ -397,7 +437,7 @@ const commitDepotAssignmentPlan = async (assigned) => {
       slotEnd: a.slotEnd,
     });
   }
-  return created;
+  return { created, skipped };
 };
 
 // ── Shared: resolve + authorize a fleet owner's station/roster for depot scheduling ──
@@ -419,71 +459,8 @@ const resolveDepotSchedulingContext = async (user_id, stationId, memberUserIds) 
   return { fleet, members, station };
 };
 
-const STATION_CANDIDATES_TO_TRY = 6; // how many top-ranked stations each driver is allowed to try
-
-// Finds a contiguous block of slots within a station's cached pool covering
-// this driver's charging need, consumes those slots from the pool, and
-// returns the assignment — or null if this station can't fit them.
-const tryAssignMemberToPool = (member, pool, currentBatteryPercent, targetBatteryPercent) => {
-  if (pool.slots.length === 0) return null;
-
-  const batteryCapacityKwh = pool.vehicleByMember?.[member._id.toString()]?.batteryCapacityKwh || DEFAULT_BATTERY_CAPACITY_KWH;
-  const percentNeeded = Math.max(0, targetBatteryPercent - currentBatteryPercent);
-  const neededKwh = (batteryCapacityKwh * percentNeeded) / 100;
-  const neededMinutes = Math.max(30, Math.ceil(neededKwh / CHARGE_RATE_KWH_PER_MIN));
-
-  const block = [pool.slots[0]];
-  let blockMinutes = parseTimeToMinutes(pool.slots[0].endTime) - parseTimeToMinutes(pool.slots[0].startTime);
-  let i = 1;
-  while (blockMinutes < neededMinutes && i < pool.slots.length) {
-    const prevEnd = parseTimeToMinutes(block[block.length - 1].endTime);
-    const nextStart = parseTimeToMinutes(pool.slots[i].startTime);
-    if (nextStart !== prevEnd) break;
-    block.push(pool.slots[i]);
-    blockMinutes += parseTimeToMinutes(pool.slots[i].endTime) - nextStart;
-    i++;
-  }
-  pool.slots = pool.slots.slice(block.length);
-
-  const achievedPercent = Math.min(
-    targetBatteryPercent,
-    Math.round(currentBatteryPercent + ((blockMinutes * CHARGE_RATE_KWH_PER_MIN) / batteryCapacityKwh) * 100)
-  );
-
-  const vehicle = pool.vehicleByMember?.[member._id.toString()];
-  const pricePerHour = pool.station.pricePerHourValue || 0;
-  const estAmt = parseFloat(((pricePerHour * blockMinutes) / 60).toFixed(2));
-  const taxAmt = parseFloat(((estAmt * (pool.station.taxPercent || 0)) / 100).toFixed(2));
-
-  return {
-    userId: member._id,
-    fullName: member.fullName,
-    email: member.email,
-    vehicleName: vehicle?.name || "",
-    vehiclePlate: vehicle?.model || "",
-    vehicleImage: vehicle?.image || "",
-    connectorType: vehicle?.connectorType || "Type A",
-    slots: block.map((s) => ({ startTime: s.startTime, endTime: s.endTime })),
-    slotStart: block[0].startTime,
-    slotEnd: block[block.length - 1].endTime,
-    durationMin: blockMinutes,
-    currentBatteryPercent,
-    achievedPercent,
-    amountEstimation: estAmt,
-    tax: taxAmt,
-    totalAmount: parseFloat((estAmt + taxAmt).toFixed(2)),
-    stationId: pool.station._id,
-    stationName: pool.station.name,
-    stationLat: pool.station.latitude,
-    stationLng: pool.station.longitude,
-    matchScore: pool.matchScore ?? null,
-    date: pool.date,
-  };
-};
-
-// ─── Owner-only: one-click recommendation — each driver is independently
-// matched to whichever available station best fits them (not all forced to
-// the same station). No manual station/date/window selection needed. ───
+// ─── Owner-only: one-click plan for the next 24 hours, worked out for the
+// whole fleet at once by the CP-SAT solver (see utils/chargePlan.js). ───
 export const RecommendDepotPlanService = async (user_id, body) => {
   try {
     const { memberUserIds, currentBatteryPercent, targetBatteryPercent } = body || {};
@@ -502,58 +479,22 @@ export const RecommendDepotPlanService = async (user_id, body) => {
     const members = await UserModel.find(memberFilter);
     if (members.length === 0) return { status: "fail", message: "This fleet has no drivers to schedule yet." };
 
-    const curPct = currentBatteryPercent != null ? Number(currentBatteryPercent) : 20;
-    const tgtPct = targetBatteryPercent != null ? Number(targetBatteryPercent) : 100;
+    const now = minutesNow();
+    const dates = [0, 1].map((i) => ({ label: dayLabel(i), base: i * DAY_MIN }));
+    const vehicles = await loadVehicles(members, fleet.ownerId, percentOr(currentBatteryPercent, 20), percentOr(targetBatteryPercent, 100), dates, now);
 
-    const allStations = await NearestStationModel.find({ listingStatus: { $nin: ["pending", "rejected"] } });
-    if (allStations.length === 0) return { status: "fail", message: "No stations are available to charge at." };
-
-    // Cheap pre-ranking (price/rating/availability/community trust) — each
-    // driver tries stations in this order, best first.
-    const ranked = rankStationsByScore(allStations.map((s) => s.toObject())).slice(0, STATION_CANDIDATES_TO_TRY);
-    const rankedStations = ranked.map((r) => allStations.find((s) => s._id.toString() === r.station._id.toString())).filter(Boolean);
-    const scoreByStationId = Object.fromEntries(ranked.map((r) => [r.station._id.toString(), r.score]));
-
-    // Lazily-built, mutable per-station slot pools shared across all drivers
-    // in this run, so two drivers can't get double-booked into the same slot.
-    const pools = new Map();
-    const getPool = async (station) => {
-      const key = station._id.toString();
-      if (pools.has(key)) return pools.get(key);
-
-      const date = station.availableDates?.[0] || generateNext7Dates()[0];
-      const existingBookings = await BookingModel.find({ stationId: station._id, date, status: { $ne: "Cancelled" } }).select("slotStart slotEnd");
-      const bookedKeys = new Set(existingBookings.map((b) => `${b.slotStart}__${b.slotEnd}`));
-      const slots = (station.slots || [])
-        .filter((s) => !bookedKeys.has(`${s.startTime}__${s.endTime}`))
-        .sort((a, b) => parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime));
-
-      const vehicles = await VehicleModel.find({ userId: { $in: members.map((m) => m._id) }, isActive: true });
-      const vehicleByMember = Object.fromEntries(vehicles.map((v) => [v.userId.toString(), v]));
-
-      const pool = { station, date, slots, vehicleByMember, matchScore: scoreByStationId[key] ?? null };
-      pools.set(key, pool);
-      return pool;
-    };
-
-    const assigned = [];
-    const unassigned = [];
-
-    for (const member of members) {
-      let placed = false;
-      for (const station of rankedStations) {
-        const pool = await getPool(station);
-        const result = tryAssignMemberToPool(member, pool, curPct, tgtPct);
-        if (result) {
-          assigned.push(result);
-          placed = true;
-          break;
-        }
-      }
-      if (!placed) {
-        unassigned.push({ userId: member._id, fullName: member.fullName, email: member.email, reason: "No station had enough available charging time." });
-      }
+    const open = await NearestStationModel.find({ listingStatus: { $nin: ["pending", "rejected"] }, status: { $ne: "Unavailable" } });
+    if (open.length === 0) return { status: "fail", message: "No stations are available to charge at." };
+    const stations = await loadStations(open, dates, (s) => s.start < now + DAY_MIN);
+    // Published dates limit a station only while they're current; most lists
+    // were filled once, when the station was added, and have since run out.
+    const week = Array.from({ length: 7 }, (_, i) => dayLabel(i));
+    for (const s of stations) {
+      const published = s.station.availableDates || [];
+      if (published.some((d) => week.includes(d))) s.slots = s.slots.filter((x) => published.includes(x.date));
     }
+
+    const { assigned, unassigned, optimizer } = await buildPlan({ vehicles, stations, now });
 
     const stationsUsed = [...new Set(assigned.map((a) => a.stationName))];
 
@@ -561,7 +502,7 @@ export const RecommendDepotPlanService = async (user_id, body) => {
       .map((a) => `${a.fullName || a.email} → ${a.stationName} (${a.currentBatteryPercent}% → ${a.achievedPercent}% by ${a.slotEnd}).`)
       .join(" ")}`;
     try {
-      const prompt = `A fleet manager tapped "Start planning" for overnight depot charging. We independently matched each driver to their best available station across ${rankedStations.length} candidates. Write ONE short, friendly sentence (max 35 words) summarizing the plan. Respond with ONLY strict JSON: {"summary": "<sentence>"}
+      const prompt = `A fleet manager tapped "Start planning" for overnight depot charging. We matched the whole fleet to ${stations.length} stations at once. Write ONE short, friendly sentence (max 35 words) summarizing the plan. Respond with ONLY strict JSON: {"summary": "<sentence>"}
 
 Assignments: ${JSON.stringify(assigned.map((a) => ({ driver: a.fullName || a.email, station: a.stationName, from: a.currentBatteryPercent, to: a.achievedPercent, readyBy: a.slotEnd })))}
 Unassigned: ${JSON.stringify(unassigned.map((u) => u.fullName || u.email))}`;
@@ -575,7 +516,7 @@ Unassigned: ${JSON.stringify(unassigned.map((u) => u.fullName || u.email))}`;
     return {
       status: "Success",
       message: summary,
-      data: { assigned, unassigned, stationsConsidered: rankedStations.length },
+      data: { assigned, unassigned, stationsConsidered: stations.length, optimizer },
     };
   } catch (e) {
     return { status: "fail", message: e.toString() };
@@ -593,16 +534,16 @@ export const PreviewDepotAssignmentService = async (user_id, body) => {
     const ctx = await resolveDepotSchedulingContext(user_id, stationId, memberUserIds);
     if (ctx.error) return { status: "fail", message: ctx.error };
 
-    const plan = await computeDepotAssignmentPlan({
-      station: ctx.station,
-      date,
-      windowStart,
-      windowEnd,
-      members: ctx.members,
-      currentBatteryPercent: currentBatteryPercent != null ? Number(currentBatteryPercent) : undefined,
-      targetBatteryPercent: targetBatteryPercent != null ? Number(targetBatteryPercent) : undefined,
-    });
-    if (plan.error) return { status: "fail", message: plan.error };
+    const from = parseTimeToMinutes(windowStart), to = parseTimeToMinutes(windowEnd);
+    const dates = [{ label: date, base: 0 }];
+    // Only today has slots that are already in the past.
+    const now = date === dayLabel(0) ? minutesNow() : -DAY_MIN;
+    const vehicles = await loadVehicles(ctx.members, ctx.fleet.ownerId, percentOr(currentBatteryPercent, 20), percentOr(targetBatteryPercent, 100), dates, now);
+    const stations = await loadStations([ctx.station], dates, (s) => isInWindow(s.start, from, to));
+    if (!ctx.station.slots.some((s) => isInWindow(parseTimeToMinutes(s.startTime), from, to))) {
+      return { status: "fail", message: "No station slots fall within that time window." };
+    }
+    const plan = await buildPlan({ vehicles, stations, now });
 
     // Deterministic summary always available; Gemini upgrades it if reachable.
     let summary = `${plan.assigned.length} of ${ctx.members.length} driver${ctx.members.length === 1 ? "" : "s"} can charge at ${ctx.station.name} in this window. ${plan.assigned
@@ -630,7 +571,7 @@ Unassigned: ${JSON.stringify(plan.unassigned.map((u) => u.fullName || u.email))}
     return {
       status: "Success",
       message: summary,
-      data: { stationId, stationName: ctx.station.name, date, windowStart, windowEnd, assigned: plan.assigned, unassigned: plan.unassigned },
+      data: { stationId, stationName: ctx.station.name, date, windowStart, windowEnd, assigned: plan.assigned, unassigned: plan.unassigned, optimizer: plan.optimizer },
     };
   } catch (e) {
     return { status: "fail", message: e.toString() };
@@ -661,13 +602,13 @@ export const ApproveDepotPlanService = async (user_id, body) => {
     if (invalid) return { status: "fail", message: "This plan includes a driver outside your fleet." };
 
     const settings = await AppSettingsModel.getSettings();
-    const scheduled = await commitDepotAssignmentPlan(assigned);
+    const { created: scheduled, skipped: unscheduled } = await commitDepotAssignmentPlan(assigned);
 
     const stationsUsed = [...new Set(scheduled.map((s) => s.stationName))];
     return {
       status: "Success",
       message: `Scheduled ${scheduled.length} of ${assigned.length} driver${assigned.length === 1 ? "" : "s"} across ${stationsUsed.length} station${stationsUsed.length === 1 ? "" : "s"}.`,
-      data: { currencySymbol: settings.currencySymbol, scheduled, unscheduled: [] },
+      data: { currencySymbol: settings.currencySymbol, scheduled, unscheduled },
     };
   } catch (e) {
     return { status: "fail", message: e.toString() };
