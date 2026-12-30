@@ -5,6 +5,7 @@
 // alone could use up the memory, so it is told there is a single core.
 import { parentPort, workerData } from "node:worker_threads";
 
+globalThis.navigator ??= {}; // missing before Node 21
 Object.defineProperty(globalThis.navigator, "hardwareConcurrency", { value: 1, configurable: true });
 const { CpModel, CpSat, weightedSum } = await import("cp-sat-wasm");
 
