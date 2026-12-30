@@ -3,6 +3,7 @@ import { AdminAuth } from "../middlewares/adminAuth.js";
 import { uploadImages } from "../middlewares/upload.js";
 import {
   AdminLogin,
+  AdminChangePassword,
   AdminSeed,
   AdminDashboard,
   AdminGetBrands,
@@ -60,6 +61,7 @@ router.post("/admin/login", AdminLogin);
 router.post("/admin/seed",  AdminSeed);   // run once to create first admin
 
 // â”€â”€ Protected (all below require admin JWT) â”€â”€
+router.post("/admin/change-password", AdminAuth, AdminChangePassword); // body: { currentPassword, newPassword }
 router.get("/admin/dashboard", AdminAuth, AdminDashboard);
 
 // Brands

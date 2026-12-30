@@ -1,5 +1,6 @@
 ﻿import {
   AdminLoginService,
+  AdminChangePasswordService,
   AdminDashboardService,
   AdminGetBrandsService,
   AdminCreateBrandService,
@@ -31,6 +32,7 @@ const fail = (res, e) => res.status(500).json({ status: "fail", message: e.messa
 
 // â”€â”€ Auth â”€â”€
 export const AdminLogin    = (req, res) => AdminLoginService(req.body).then(r => ok(res, r)).catch(e => fail(res, e));
+export const AdminChangePassword = (req, res) => AdminChangePasswordService(req.admin._id, req.body).then(r => ok(res, r)).catch(e => fail(res, e));
 export const AdminSeed     = (req, res) => SeedAdminService().then(r => ok(res, r)).catch(e => fail(res, e));
 
 // â”€â”€ Dashboard â”€â”€

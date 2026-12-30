@@ -6,7 +6,7 @@ async function main() {
   const loginRes = await fetch(`${BASE}/admin/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: "admin@uvcharging.com", password: "Admin@1234" }),
+    body: JSON.stringify({ email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }),
   });
   const loginData = await loginRes.json();
   const token = loginData?.token;

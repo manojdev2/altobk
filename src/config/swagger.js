@@ -2662,8 +2662,8 @@ const swaggerDefinition = {
                 type: "object",
                 required: ["email", "password"],
                 properties: {
-                  email: { type: "string", example: "admin@uvcharging.com" },
-                  password: { type: "string", example: "Admin@1234" },
+                  email: { type: "string", example: "admin@example.com" },
+                  password: { type: "string", example: "your-password" },
                 },
               },
             },
@@ -2685,7 +2685,7 @@ const swaggerDefinition = {
                       properties: {
                         _id: { type: "string" },
                         name: { type: "string", example: "Super Admin" },
-                        email: { type: "string", example: "admin@uvcharging.com" },
+                        email: { type: "string", example: "admin@example.com" },
                         role: { type: "string", example: "superadmin" },
                       },
                     },
@@ -2706,7 +2706,7 @@ const swaggerDefinition = {
       post: {
         tags: ["Admin Auth"],
         summary: "Seed first admin",
-        description: "Creates the first super admin account. Can only be run once.",
+        description: "Creates the first super admin from the server's ADMIN_EMAIL and ADMIN_PASSWORD. Can only be run once.",
         responses: {
           200: {
             description: "Admin seeded",
@@ -2720,7 +2720,7 @@ const swaggerDefinition = {
                     data: {
                       type: "object",
                       properties: {
-                        email: { type: "string", example: "admin@uvcharging.com" },
+                        email: { type: "string", example: "admin@example.com" },
                       },
                     },
                   },

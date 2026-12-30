@@ -49,15 +49,40 @@ export const AdminLoginService = async (body) => {
   }
 };
 
-// Seed first admin (called once if no admin exists)
+const MIN_ADMIN_PASSWORD = 12;
+
+/** Changes the signed-in admin's password and signs out their other sessions. */
+export const AdminChangePasswordService = async (adminId, body) => {
+  const { currentPassword, newPassword } = body || {};
+  if (typeof currentPassword !== "string" || typeof newPassword !== "string")
+    return { status: "fail", message: "Enter your current and new password." };
+  if (newPassword.length < MIN_ADMIN_PASSWORD)
+    return { status: "fail", message: `Use at least ${MIN_ADMIN_PASSWORD} characters.` };
+  if (newPassword === currentPassword)
+    return { status: "fail", message: "Choose a password you aren't using now." };
+
+  const admin = await AdminModel.findById(adminId);
+  if (!(await admin.comparePassword(currentPassword)))
+    return { status: "fail", message: "Your current password is wrong." };
+
+  admin.password = newPassword;
+  admin.passwordChangedAt = new Date();
+  await admin.save();
+  return { status: "Success", message: "Password changed.", token: signToken(admin._id) };
+};
+
+// Creates the first admin from ADMIN_EMAIL and ADMIN_PASSWORD, if there is none.
 export const SeedAdminService = async () => {
   try {
     const exists = await AdminModel.findOne();
     if (exists) return { status: "fail", message: "Admin already seeded." };
+    const { ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
+    if (!ADMIN_EMAIL || (ADMIN_PASSWORD || "").length < MIN_ADMIN_PASSWORD)
+      return { status: "fail", message: `Set ADMIN_EMAIL and ADMIN_PASSWORD (at least ${MIN_ADMIN_PASSWORD} characters) on the server first.` };
     const admin = await AdminModel.create({
       name: "Super Admin",
-      email: "admin@uvcharging.com",
-      password: "Admin@1234",
+      email: ADMIN_EMAIL,
+      password: ADMIN_PASSWORD,
       role: "superadmin",
     });
     return { status: "Success", message: "Admin seeded.", data: { email: admin.email } };

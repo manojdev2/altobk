@@ -6,6 +6,7 @@ const AdminSchema = new mongoose.Schema(
     name:     { type: String, required: true },
     email:    { type: String, required: true, unique: true, lowercase: true },
     password: { type: String, required: true },
+    passwordChangedAt: { type: Date, default: null }, // sessions older than this are signed out
     role:     { type: String, enum: ["superadmin", "admin"], default: "admin" },
   },
   { timestamps: true, versionKey: false }

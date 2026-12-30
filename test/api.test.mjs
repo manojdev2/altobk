@@ -319,3 +319,34 @@ test("dispatch: work order numbering, auto-schedule, activity and restoring the 
   const list = await call("GET", "/admin/work-orders?status=done", { token: adminToken });
   assert.deepEqual(list.json.data.map((w) => w._id), [id]);
 });
+
+test("admin password: checks, change, and old sessions signed out", async () => {
+  const email = "pw@test.dev", oldPw = "first-password-1", newPw = "second-password-2";
+  await Admin.create({ name: "Pw", email, password: oldPw });
+  const login = (password) => call("POST", "/admin/login", { body: { email, password } });
+  const token = (await login(oldPw)).json.token;
+  const change = (currentPassword, newPassword, t = token) => call("POST", "/admin/change-password", { token: t, body: { currentPassword, newPassword } });
+
+  assert.equal((await call("POST", "/admin/change-password", { body: {} })).status, 401);
+  assert.equal((await change("wrong", newPw)).status, 400);
+  assert.equal((await change(oldPw, "short")).status, 400);
+  assert.equal((await change(oldPw, oldPw)).status, 400);
+  assert.equal((await change({ $ne: 1 }, newPw)).status, 400);
+
+  await new Promise((r) => setTimeout(r, 1100)); // tokens are dated to the second
+  const done = await change(oldPw, newPw);
+  assert.equal(done.status, 200);
+  assert.equal((await call("GET", "/admin/dashboard", { token })).status, 401, "old session ends");
+  assert.equal((await call("GET", "/admin/dashboard", { token: done.json.token })).status, 200, "this session goes on");
+  assert.equal((await login(oldPw)).status, 400);
+  assert.equal((await login(newPw)).status, 200);
+});
+
+test("admin seed: no built-in password", async () => {
+  const saved = await Admin.find().lean();
+  await Admin.deleteMany({});
+  delete process.env.ADMIN_EMAIL; delete process.env.ADMIN_PASSWORD;
+  assert.equal((await call("POST", "/admin/seed")).status, 400);
+  assert.equal(await Admin.countDocuments(), 0);
+  await Admin.collection.insertMany(saved);
+});
